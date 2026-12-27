@@ -53,15 +53,11 @@ export function AboutView({ t, language, onNotify }: AboutViewProps) {
                 alt={t.brand.officialAlt}
                 className="w-9 h-9"
               />
-              <h1
-                className={`text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white ${
-                  language === 'km' ? 'leading-[1.35]' : ''
-                }`}
-              >
+              <h1 className="cj-page-title font-bold text-slate-950 dark:text-white">
                 {t.about.pageTitle}
               </h1>
             </div>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
+            <p className="cj-page-subtitle max-w-2xl text-slate-600 dark:text-slate-400">
               {t.about.pageSubtitle}
             </p>
           </div>

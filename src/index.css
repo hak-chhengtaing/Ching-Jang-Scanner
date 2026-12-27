@@ -20,11 +20,32 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   html[lang="km"] {
     font-family: var(--font-khmer);
-    line-height: 1.65;
+    line-height: 1.68;
+    letter-spacing: 0;
+  }
+
+  html[lang="km"] body {
+    line-height: 1.68;
+  }
+
+  /* Keep Khmer diacritics from clipping inside single-line truncation */
+  html[lang="km"] .truncate {
+    line-height: 1.6;
+  }
+
+  /* Prevent iOS Safari from zooming inputs and keep mobile fields readable */
+  @media (max-width: 767px) {
+    input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+    select,
+    textarea {
+      font-size: 1rem;
+    }
   }
 
   html.dark {
@@ -206,6 +227,381 @@
 
 .cj-no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* ---------- Document camera UI ---------- */
+
+.cj-cam-root {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.cj-cam-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(2, 6, 23, 0.55);
+  color: #ffffff;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: background-color 0.15s ease, transform 0.15s ease;
+  touch-action: manipulation;
+}
+
+.cj-cam-btn:hover {
+  background: rgba(15, 23, 42, 0.78);
+}
+
+.cj-cam-btn:active {
+  transform: scale(0.94);
+}
+
+.cj-cam-btn:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+.cj-cam-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 3.25rem;
+  max-width: 4.75rem;
+  padding: 0 0.125rem;
+  color: #ffffff;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cj-cam-tool:focus-visible {
+  outline: none;
+}
+
+.cj-cam-tool:disabled {
+  opacity: 0.45;
+}
+
+.cj-cam-tool-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(2, 6, 23, 0.6);
+  color: #ffffff;
+  overflow: visible;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: background-color 0.15s ease, transform 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.cj-cam-tool:hover .cj-cam-tool-icon {
+  background: rgba(15, 23, 42, 0.8);
+}
+
+.cj-cam-tool:active .cj-cam-tool-icon {
+  transform: scale(0.92);
+}
+
+.cj-cam-tool:focus-visible .cj-cam-tool-icon {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+.cj-cam-tool-label {
+  max-width: 100%;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 1.25;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px rgba(2, 6, 23, 0.85);
+}
+
+html[lang="km"] .cj-cam-tool-label {
+  line-height: 1.45;
+  font-size: 10px;
+}
+
+/* Queue thumbnail inside the pages tool */
+.cj-cam-tool-icon > img {
+  border-radius: 9999px;
+}
+
+/* Dark tall-track sliders for the camera options sheet (44px touch target) */
+.cj-cam-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2.75rem;
+  width: 100%;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.cj-cam-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.cj-cam-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 9999px;
+  background: #3b82f6;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.cj-cam-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.cj-cam-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #3b82f6;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.cj-cam-slider:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+.cj-shutter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 5rem;
+  height: 5rem;
+  border-radius: 9999px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cj-shutter:disabled {
+  opacity: 0.45;
+}
+
+.cj-shutter:focus-visible {
+  outline: 3px solid #60a5fa;
+  outline-offset: 4px;
+}
+
+.cj-shutter-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 4px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 1px rgba(2, 6, 23, 0.35), 0 10px 30px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease;
+}
+
+.cj-shutter-core {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.1rem;
+  height: 4.1rem;
+  border-radius: 9999px;
+  background: #ffffff;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.cj-shutter:active .cj-shutter-core {
+  transform: scale(0.86);
+  opacity: 0.92;
+}
+
+.cj-shutter:active .cj-shutter-ring {
+  transform: scale(0.95);
+}
+
+@media (min-width: 640px) {
+  .cj-shutter {
+    width: 5.5rem;
+    height: 5.5rem;
+  }
+  .cj-shutter-core {
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+}
+
+@keyframes cj-focus-pulse {
+  0% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+}
+
+.cj-focus-ring {
+  position: absolute;
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  margin-top: -32px;
+  border-radius: 9999px;
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 1px rgba(2, 6, 23, 0.35), inset 0 0 0 1px rgba(2, 6, 23, 0.25);
+  pointer-events: none;
+  animation: cj-focus-pulse 0.9s ease-out forwards;
+}
+
+/* Compact landscape camera layout for phones held sideways */
+@media (orientation: landscape) and (max-height: 560px) {
+  .cj-cam-top {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 4px);
+    padding-bottom: 0.75rem;
+  }
+
+  .cj-cam-top .cj-cam-btn {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  .cj-cam-bottom {
+    padding-top: 1.25rem;
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  }
+
+  .cj-cam-bottom > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    max-width: 46rem;
+  }
+
+  .cj-cam-secondary {
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    gap: 0.25rem;
+    margin-bottom: 0;
+  }
+
+  .cj-cam-main {
+    flex: 0 0 auto;
+    grid-auto-flow: column;
+    grid-template-columns: repeat(3, auto);
+    gap: 0.75rem;
+  }
+
+  .cj-cam-tool-label {
+    display: none;
+  }
+
+  .cj-cam-tool {
+    max-width: none;
+  }
+
+  .cj-shutter {
+    width: 3.5rem;
+    height: 3.5rem;
+  }
+
+  .cj-shutter-core {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .cj-shutter-ring {
+    border-width: 3px;
+  }
+}
+
+/* Landscape review: preview on the left, controls in a scrollable side panel */
+@media (orientation: landscape) and (max-height: 560px) {
+  .cj-review-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 19.5rem;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .cj-review-header {
+    grid-column: 1 / -1;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 4px);
+    padding-bottom: 2px;
+  }
+
+  .cj-review-feedback {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+  }
+
+  .cj-review-stage {
+    grid-column: 1;
+    grid-row: 3;
+    min-width: 0;
+    min-height: 0;
+    padding: 0.5rem;
+  }
+
+  .cj-review-footer {
+    grid-column: 2;
+    grid-row: 3;
+    width: auto;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0.625rem 0.75rem calc(env(safe-area-inset-bottom, 0px) + 8px);
+  }
+
+  .cj-review-footer .cj-filter-thumb {
+    width: 3rem;
+    height: 3rem;
+  }
+}
+
+/* Responsive page headings (clamp-based fluid type) */
+.cj-page-title {
+  font-size: clamp(1.375rem, 1.12rem + 1.15vw, 1.875rem);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+html[lang="km"] .cj-page-title {
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+
+.cj-page-subtitle {
+  font-size: clamp(0.875rem, 0.83rem + 0.25vw, 1rem);
+  line-height: 1.6;
 }
 
 @media (prefers-reduced-motion: reduce) {

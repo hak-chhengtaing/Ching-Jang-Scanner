@@ -84,10 +84,10 @@ export function SettingsView({
     <div className="flex-1 overflow-y-auto cj-scroll">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
+          <h1 className="cj-page-title font-bold text-slate-950 dark:text-white">
             {t.settings.title}
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+          <p className="cj-page-subtitle mt-1 text-slate-600 dark:text-slate-400">
             {t.settings.subtitle}
           </p>
         </div>
