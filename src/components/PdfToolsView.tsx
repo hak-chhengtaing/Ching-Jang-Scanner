@@ -372,10 +372,10 @@ export function PdfToolsView({
           activeTab === 'edit-sign' ? 'max-w-[1440px]' : 'max-w-5xl'
         }`}
       >
-        <h1 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
+        <h1 className="cj-page-title font-bold text-slate-950 dark:text-white">
           {t.pdfTools.title}
         </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        <p className="cj-page-subtitle mt-1 text-slate-600 dark:text-slate-400">
           {t.pdfTools.subtitle}
         </p>
 
@@ -386,7 +386,7 @@ export function PdfToolsView({
               key={tab}
               type="button"
               onClick={() => setActiveTab(tab)}
-              className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-10 px-3.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === tab
                   ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -399,7 +399,7 @@ export function PdfToolsView({
 
         {/* Active Tool Panel */}
         {activeTab === 'edit-sign' ? (
-          <div className="mt-6 h-[calc(100vh-14rem)] min-h-[600px]">
+          <div className="mt-6 h-[calc(100dvh-13rem)] min-h-[480px] sm:min-h-[600px]">
             <SignPdfView
               t={t}
               signatures={signatures}

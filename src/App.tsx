@@ -149,6 +149,16 @@ export default function App() {
     }
   }, [theme]);
 
+  // Close the mobile "More" sheet with Escape
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileMoreOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileMoreOpen]);
+
   // Load IndexedDB state & seed realistic sample documents once on first run
   const refreshLibrary = useCallback(async () => {
     const [docs, flds, sigs, stats] = await Promise.all([
@@ -421,7 +431,7 @@ export default function App() {
   // Full-screen Document Editor layout
   if (view === 'editor' && activeDoc) {
     return (
-      <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <div className="pt-safe flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         <DocumentEditor
           t={t}
           document={activeDoc}
@@ -463,7 +473,7 @@ export default function App() {
     );
 
   return (
-    <div className="h-screen w-screen flex flex-col md:flex-row overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:flex-row">
       {/* Desktop Left Sidebar */}
       <aside className="hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
         <div className="h-16 px-4 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
@@ -543,40 +553,45 @@ export default function App() {
       </aside>
 
       {/* Mobile Compact Header */}
-      <header className="md:hidden shrink-0 h-14 px-4 pt-safe bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setView('landing')}
-          className="flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
-        >
-          <BrandLogo size="xs" priority alt={t.brand.officialAlt} className="w-7 h-7" />
-          <span>{t.brand.shortName}</span>
-        </button>
+      <header className="md:hidden shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 pt-safe">
+        <div className="flex h-14 items-center justify-between gap-2 px-3">
+          <button
+            type="button"
+            onClick={() => setView('landing')}
+            className="flex min-h-11 min-w-0 items-center gap-2 font-semibold text-sm text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+          >
+            <BrandLogo size="xs" priority alt={t.brand.officialAlt} className="w-7 h-7" />
+            <span className="truncate">{t.brand.shortName}</span>
+          </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setLanguage((l) => (l === 'en' ? 'km' : 'en'))}
-            className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            {language === 'en' ? 'ខ្មែរ' : 'EN'}
-          </button>
-          <button
-            type="button"
-            onClick={cycleTheme}
-            aria-label={t.theme.label}
-            className="p-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            {themeIcon}
-          </button>
-          <button
-            type="button"
-            onClick={() => setView('settings')}
-            aria-label={t.nav.settings}
-            className="p-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLanguage((l) => (l === 'en' ? 'km' : 'en'))}
+              aria-label={t.lang.label}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              {language === 'en' ? 'ខ្មែរ' : 'EN'}
+            </button>
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label={t.theme.label}
+              title={t.theme.label}
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              {themeIcon}
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('settings')}
+              aria-label={t.nav.settings}
+              title={t.nav.settings}
+              className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -613,6 +628,8 @@ export default function App() {
         {view === 'scanner' && (
           <ScannerView
             t={t}
+            language={language}
+            onChangeLanguage={setLanguage}
             initialTab={scannerTab}
             onFinishPages={(pages) => handleCreateDocFromPages(pages)}
             onCancel={() => setView('dashboard')}
@@ -705,19 +722,22 @@ export default function App() {
                   setMobileMoreOpen(false);
                   setView(id);
                 }}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-w-0 ${
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium min-w-0 ${
                   active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate max-w-full px-0.5">{label}</span>
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="truncate max-w-full px-0.5 leading-tight">{label}</span>
               </button>
             );
           })}
           <button
             type="button"
             onClick={() => setMobileMoreOpen((o) => !o)}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-w-0 ${
+            aria-expanded={mobileMoreOpen}
+            aria-haspopup="dialog"
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium min-w-0 ${
               mobileMoreOpen || view === 'pdf-tools' || view === 'ocr' || view === 'about' || view === 'settings'
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 dark:text-slate-400'
@@ -736,6 +756,9 @@ export default function App() {
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.mobileNav.more}
             onClick={(e) => e.stopPropagation()}
             className="w-full rounded-t-2xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-3"
           >
@@ -774,7 +797,7 @@ export default function App() {
                       setMobileMoreOpen(false);
                       setView(id);
                     }}
-                    className={`flex items-center gap-2.5 p-3 rounded-xl border text-sm font-medium ${
+                    className={`flex min-h-12 items-center gap-2.5 p-3 rounded-xl border text-sm font-medium ${
                       active
                         ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'

@@ -222,11 +222,14 @@ export function DashboardView({
               className="w-10 h-10 shrink-0"
             />
             <div className="min-w-0">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white truncate">
+              <h1 className="cj-page-title font-bold text-slate-950 dark:text-white truncate">
                 {activeFolderLabel}
               </h1>
               <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
-                {filteredDocs.length} {t.dashboard.documentCount}
+                {filteredDocs.length}{' '}
+                {filteredDocs.length === 1
+                  ? t.dashboard.documentCountOne
+                  : t.dashboard.documentCount}
               </p>
             </div>
           </div>
@@ -235,7 +238,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onOpenScanner('camera')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center gap-2 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap shrink-0"
             >
               <Camera className="w-4 h-4 shrink-0" />
               <span>{t.dashboard.cameraScanner}</span>
@@ -243,7 +246,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => imageInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center gap-2 px-3.5 text-sm font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Upload className="w-4 h-4 shrink-0" />
               <span>{t.dashboard.uploadImages}</span>
@@ -251,7 +254,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => pdfInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center gap-2 px-3.5 text-sm font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <FilePlus2 className="w-4 h-4 shrink-0" />
               <span>{t.dashboard.importPdf}</span>
@@ -264,7 +267,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onSelectFolder('all')}
-            className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-10 px-3 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               selectedFolderId === 'all'
                 ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -275,7 +278,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onSelectFolder('unfiled')}
-            className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-10 px-3 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               selectedFolderId === 'unfiled'
                 ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -312,7 +315,7 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => onSelectFolder(folder.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex min-h-10 items-center gap-1.5 px-3 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     isSelected
                       ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -331,18 +334,18 @@ export function DashboardView({
                       }}
                       title={t.dashboard.renameFolder}
                       aria-label={t.dashboard.renameFolder}
-                      className="p-1 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
                     >
-                      <Pencil className="w-3.5 h-3.5" />
+                      <Pencil className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteFolder(folder)}
                       title={t.dashboard.deleteFolder}
                       aria-label={t.dashboard.deleteFolder}
-                      className="p-1 rounded text-slate-500 hover:text-red-600"
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 )}
@@ -381,7 +384,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => setCreatingFolder(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-10 items-center gap-1.5 px-3 text-sm font-medium rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors whitespace-nowrap shrink-0"
             >
               <FolderPlus className="w-4 h-4 shrink-0" />
               <span>{t.dashboard.newFolder}</span>
@@ -399,7 +402,7 @@ export function DashboardView({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.dashboard.searchPlaceholder}
               aria-label={t.common.search}
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+              className="min-h-11 w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
             />
           </div>
 
@@ -411,7 +414,7 @@ export function DashboardView({
               id="cj-sort-select"
               value={sortField}
               onChange={(e) => setSortField(e.target.value as SortField)}
-              className="px-3 py-2 text-sm rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+              className="min-h-11 px-3 py-2 text-sm rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
             >
               <option value="updatedAt">{t.dashboard.sortModified}</option>
               <option value="createdAt">{t.dashboard.sortCreated}</option>
@@ -421,7 +424,7 @@ export function DashboardView({
               type="button"
               onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
               aria-label={sortDir === 'asc' ? 'Ascending' : 'Descending'}
-              className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="flex h-11 w-11 items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               {sortDir === 'asc' ? <SortAsc className="w-4 h-4" /> : <SortDesc className="w-4 h-4" />}
             </button>
@@ -447,7 +450,7 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => onOpenScanner('camera')}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+                  className="inline-flex min-h-11 items-center gap-2 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors"
                 >
                   <Camera className="w-4 h-4" />
                   <span>{t.dashboard.newScan}</span>
@@ -455,7 +458,7 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => imageInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="inline-flex min-h-11 items-center gap-2 px-4 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Upload className="w-4 h-4" />
                   <span>{t.dashboard.uploadImages}</span>
@@ -529,7 +532,7 @@ export function DashboardView({
                         type="button"
                         aria-label={`More actions for ${doc.name}`}
                         onClick={() => setActiveMenuDocId(menuOpen ? null : doc.id)}
-                        className="p-1.5 -mr-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
+                        className="flex h-10 w-10 -mr-1.5 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
                       >
                         <MoreVertical className="w-4 h-4" />
                       </button>
@@ -543,7 +546,7 @@ export function DashboardView({
                               setRenameDocVal(doc.name);
                               setActiveMenuDocId(null);
                             }}
-                            className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <Pencil className="w-4 h-4 text-slate-400" />
                             <span>{t.common.rename}</span>
@@ -554,7 +557,7 @@ export function DashboardView({
                               setMovingDocId(doc.id);
                               setActiveMenuDocId(null);
                             }}
-                            className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <FolderInput className="w-4 h-4 text-slate-400" />
                             <span>{t.dashboard.moveToFolder}</span>
@@ -565,7 +568,7 @@ export function DashboardView({
                               onDuplicateDocument(doc.id);
                               setActiveMenuDocId(null);
                             }}
-                            className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <Copy className="w-4 h-4 text-slate-400" />
                             <span>{t.common.duplicate}</span>
@@ -576,7 +579,7 @@ export function DashboardView({
                               onExportDocumentPdf(doc);
                               setActiveMenuDocId(null);
                             }}
-                            className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <FileDown className="w-4 h-4 text-slate-400" />
                             <span>{t.pdfExport.exportBtn}</span>
@@ -588,7 +591,7 @@ export function DashboardView({
                               setConfirmDeleteDoc(doc);
                               setActiveMenuDocId(null);
                             }}
-                            className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                            className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
                           >
                             <Trash2 className="w-4 h-4" />
                             <span>{t.common.delete}</span>
@@ -625,19 +628,19 @@ export function DashboardView({
               type="text"
               value={renameDocVal}
               onChange={(e) => setRenameDocVal(e.target.value)}
-              className="mt-4 w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="mt-4 min-h-11 w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRenamingDocId(null)}
-                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="min-h-11 px-4 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 {t.common.cancel}
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
+                className="min-h-11 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
               >
                 {t.common.save}
               </button>
@@ -668,7 +671,7 @@ export function DashboardView({
                   onMoveDocument(movingDocId, null);
                   setMovingDocId(null);
                 }}
-                className="px-3 py-2 text-sm text-left rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-11 rounded-lg px-3 py-2 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 {t.dashboard.unfiled}
               </button>
@@ -680,7 +683,7 @@ export function DashboardView({
                     onMoveDocument(movingDocId, f.id);
                     setMovingDocId(null);
                   }}
-                  className="px-3 py-2 text-sm text-left flex items-center gap-2 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <Folder className="w-4 h-4 text-slate-400" />
                   <span>{f.name}</span>
@@ -691,7 +694,7 @@ export function DashboardView({
               <button
                 type="button"
                 onClick={() => setMovingDocId(null)}
-                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                className="min-h-11 px-4 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
               >
                 {t.common.close}
               </button>

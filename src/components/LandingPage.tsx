@@ -59,7 +59,7 @@ export function LandingPage({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Header */}
-      <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+      <header className="pt-safe sticky top-0 z-30 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-8">
           <button
             type="button"
@@ -125,7 +125,7 @@ export function LandingPage({
               onClick={() => onChangeLanguage(language === 'en' ? 'km' : 'en')}
               aria-label={t.lang.label}
               title={t.lang.label}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-11 items-center gap-1.5 px-2.5 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Globe className="w-4 h-4 shrink-0" />
               <span>{language === 'en' ? 'ភាសាខ្មែរ' : 'English'}</span>
@@ -136,7 +136,7 @@ export function LandingPage({
               onClick={cycleTheme}
               aria-label={`${t.theme.label}: ${t.theme[theme]}`}
               title={`${t.theme.label}: ${t.theme[theme]}`}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
             >
               {themeIcon}
             </button>
