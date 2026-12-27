@@ -1,6 +1,5 @@
 {
   "name": "Ching Jang Scanner",
-  "description": "Privacy-first bilingual (Khmer & English) document scanner, image editor, local OCR, and PDF management platform.",
-  "requestFramePermissions": ["camera"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "description": "Privacy-first bilingual (Khmer & English) document scanner, image editor, browser OCR, and PDF management platform.",
+  "requestFramePermissions": ["camera"]
 }

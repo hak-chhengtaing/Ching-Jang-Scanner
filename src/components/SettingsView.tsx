@@ -21,6 +21,8 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { ConfirmDialog } from './ConfirmDialog';
 
+const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
+
 interface SettingsViewProps {
   t: TranslationDict;
   language: AppLanguage;
@@ -60,6 +62,10 @@ export function SettingsView({
   };
 
   const handleImportFile = async (file: File) => {
+    if (file.size > MAX_BACKUP_BYTES) {
+      onNotify('error', t.settings.backupError);
+      return;
+    }
     try {
       const text = await file.text();
       await onImportBackupJson(text);
@@ -326,8 +332,12 @@ export function SettingsView({
         onCancel={() => setConfirmClearOpen(false)}
         onConfirm={async () => {
           setConfirmClearOpen(false);
-          await onClearAllData();
-          onNotify('success', t.settings.clearedSuccess);
+          try {
+            await onClearAllData();
+            onNotify('success', t.settings.clearedSuccess);
+          } catch {
+            onNotify('error', t.common.error);
+          }
         }}
       />
     </div>

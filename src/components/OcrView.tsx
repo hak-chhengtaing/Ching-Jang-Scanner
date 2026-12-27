@@ -12,6 +12,7 @@ import type { TranslationDict } from '../i18n/translations';
 import type { OcrLanguage, ScanDocument } from '../types/scanner';
 import { processUploadedImageFile, triggerDownload } from '../utils/canvasEngine';
 import { type OcrProgress, recognizeImageText } from '../utils/ocrEngine';
+import { sanitizeFilename } from '../utils/pdfUtils';
 
 interface OcrViewProps {
   t: TranslationDict;
@@ -116,7 +117,8 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
 
   const handleDownloadTxt = () => {
     const blob = new Blob([extractedText], { type: 'text/plain;charset=utf-8' });
-    triggerDownload(blob, `${(uploadedName || activeDoc?.name || 'ocr-text').replace(/\.[^.]+$/, '')}.txt`);
+    const baseName = (uploadedName || activeDoc?.name || 'ocr-text').replace(/\.[^.]+$/, '');
+    triggerDownload(blob, `${sanitizeFilename(baseName, 'ocr-text')}.txt`);
   };
 
   const charCount = extractedText.length;
