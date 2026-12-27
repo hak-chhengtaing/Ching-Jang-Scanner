@@ -225,6 +225,7 @@ interface CameraOptionsSheetProps {
   exposureRange: CameraRange | null;
   exposureValue: number;
   onChangeExposure: (value: number) => void;
+  photoResolution: { width: number; height: number } | null;
   canSwitchCamera: boolean;
   onSwitchCamera: () => void;
 }
@@ -243,6 +244,7 @@ export function CameraOptionsSheet({
   exposureRange,
   exposureValue,
   onChangeExposure,
+  photoResolution,
   canSwitchCamera,
   onSwitchCamera,
 }: CameraOptionsSheetProps) {
@@ -357,6 +359,15 @@ export function CameraOptionsSheet({
           <Focus className="h-4 w-4 shrink-0" />
           <span>{t.scanner.tapToFocus}</span>
         </div>
+
+        {photoResolution && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-3 py-2.5 text-xs">
+            <span className="text-slate-300">{t.scanner.photoSize}</span>
+            <span className="font-mono tabular-nums text-white">
+              {photoResolution.width} × {photoResolution.height} px
+            </span>
+          </div>
+        )}
 
         {canSwitchCamera && (
           <button

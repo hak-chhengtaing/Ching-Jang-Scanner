@@ -18,6 +18,9 @@ interface FilterPickerProps {
   selected: FilterPreset;
   onSelect: (preset: FilterPreset) => void;
   layout?: 'strip' | 'grid';
+  /** Optional preset list; defaults to the compact camera filter set. */
+  presets?: readonly FilterPreset[];
+  columns?: 4 | 5;
 }
 
 /** Filter chips with real processed thumbnails of the current page. */
@@ -30,13 +33,18 @@ export function FilterPicker({
   selected,
   onSelect,
   layout = 'strip',
+  presets,
+  columns = 5,
 }: FilterPickerProps) {
   const [thumbs, setThumbs] = useState<Partial<Record<FilterPreset, string>>>({});
   const quadKey = `${cropQuad.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`).join('|')}`;
+  const presetKey = (presets ?? CAMERA_FILTERS).join(',');
+  const activePresets = presets ?? CAMERA_FILTERS;
 
   useEffect(() => {
     let cancelled = false;
     setThumbs({});
+    const list = presetKey ? (presetKey.split(',') as FilterPreset[]) : CAMERA_FILTERS;
 
     const baseEdits = {
       ...DEFAULT_EDIT_STATE,
@@ -48,7 +56,7 @@ export function FilterPicker({
     };
 
     (async () => {
-      for (const preset of CAMERA_FILTERS) {
+      for (const preset of list) {
         if (cancelled) return;
         try {
           const url = await buildFilterThumbnail(
@@ -68,11 +76,11 @@ export function FilterPicker({
     return () => {
       cancelled = true;
     };
-    // cropQuad is tracked through quadKey
+    // cropQuad is tracked through quadKey; presets through presetKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceDataUrl, quadKey, rotation, cropApplied]);
+  }, [sourceDataUrl, quadKey, rotation, cropApplied, presetKey]);
 
-  const items = CAMERA_FILTERS.map((preset) => {
+  const items = activePresets.map((preset) => {
     const active = selected === preset;
     const thumb = thumbs[preset];
     return (
@@ -114,7 +122,9 @@ export function FilterPicker({
 
   return (
     <div
-      className={`grid w-full grid-cols-5 justify-items-center gap-x-0.5 sm:gap-x-1 ${
+      className={`grid w-full ${
+        columns === 4 ? 'grid-cols-4' : 'grid-cols-5'
+      } justify-items-center gap-x-0.5 sm:gap-x-1 ${
         layout === 'grid' ? 'gap-y-2' : 'items-start'
       }`}
     >

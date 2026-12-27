@@ -34,15 +34,15 @@ import {
   type FilterPreset,
   type ScannedPage,
 } from '../../types/scanner';
-import { captureStillDataUrl, captureVideoFrame } from '../../utils/cameraUtils';
+import { captureHighQualityFrame, captureStillDataUrl } from '../../utils/cameraUtils';
 import { clamp } from '../../utils/geometry';
 import {
   DETECTION_TIMING,
   mapQuadToObjectCover,
   type CameraGuidance,
 } from '../../utils/liveDetection';
+import { ReviewScanScreen, type ReviewShot } from '../review/ReviewScanScreen';
 import { CameraHelpSheet, CameraFiltersSheet, CameraOptionsSheet, CameraPagesSheet, ConfirmSheet } from './CameraSheets';
-import { CaptureReview, type ReviewShot } from './CaptureReview';
 
 type SheetKind = 'help' | 'filters' | 'options' | 'pages';
 
@@ -52,6 +52,7 @@ interface CameraScannerProps {
   onChangeLanguage: (lang: AppLanguage) => void;
   pages: ScannedPage[];
   onAddPage: (page: ScannedPage) => void;
+  onReplacePages: (pages: ScannedPage[]) => void;
   onRemovePage: (id: string) => void;
   onClearPages: () => void;
   onFinish: (pages: ScannedPage[]) => void;
@@ -114,6 +115,7 @@ export function CameraScanner({
   onChangeLanguage,
   pages,
   onAddPage,
+  onReplacePages,
   onRemovePage,
   onClearPages,
   onFinish,
@@ -138,6 +140,7 @@ export function CameraScanner({
     exposureRange,
     exposureValue,
     setExposureValue,
+    resolution,
     start,
     stop,
     switchCamera,
@@ -164,6 +167,7 @@ export function CameraScanner({
   const [focusRing, setFocusRing] = useState<FocusRing | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [autoCaptureTick, setAutoCaptureTick] = useState(0);
 
   // Start the rear camera as soon as the scanner opens and release it on exit.
   useEffect(() => {
@@ -249,7 +253,7 @@ export function CameraScanner({
       if (!video || video.readyState < 2 || !video.videoWidth) return;
 
       capturingRef.current = true;
-      captureCooldownUntilRef.current = performance.now() + 800;
+      captureCooldownUntilRef.current = performance.now() + 900;
       setCapturing(true);
       triggerFlash();
       try {
@@ -258,33 +262,36 @@ export function CameraScanner({
         // Vibration is optional
       }
 
-      const frame = captureVideoFrame(video, 2400);
-      if (!frame) {
-        capturingRef.current = false;
-        setCapturing(false);
-        return;
-      }
-
       const live = detectionRef.current;
       const initialQuad =
         live.quad && live.guidance !== 'closer'
           ? (live.quad.map((p) => ({ ...p })) as CropQuad)
           : null;
-      const shot: ReviewShot = {
-        ...frame,
-        initialQuad,
-        initialDetected: Boolean(initialQuad),
-        filter: capturePreset,
-        auto,
-      };
 
-      if (reviewTimerRef.current != null) window.clearTimeout(reviewTimerRef.current);
-      reviewTimerRef.current = window.setTimeout(() => {
-        reviewTimerRef.current = null;
-        setReview(shot);
-        setCapturing(false);
-        capturingRef.current = false;
-      }, 110);
+      // Capture at the highest practical resolution (native photo when available),
+      // then open the dedicated Review Scan screen instead of converting to PDF.
+      void (async () => {
+        const frame = await captureHighQualityFrame(video);
+        if (!frame) {
+          capturingRef.current = false;
+          setCapturing(false);
+          return;
+        }
+        const shot: ReviewShot = {
+          ...frame,
+          initialQuad,
+          initialDetected: Boolean(initialQuad),
+          filter: capturePreset,
+          auto,
+        };
+        if (reviewTimerRef.current != null) window.clearTimeout(reviewTimerRef.current);
+        reviewTimerRef.current = window.setTimeout(() => {
+          reviewTimerRef.current = null;
+          setReview(shot);
+          setCapturing(false);
+          capturingRef.current = false;
+        }, 110);
+      })();
     },
     [capturePreset, review, sheet, status, triggerFlash],
   );
@@ -293,9 +300,23 @@ export function CameraScanner({
   useEffect(() => {
     if (!autoCapture || status !== 'active' || review || sheet || capturing) return;
     if (!detection.autoCaptureReady) return;
-    if (performance.now() < captureCooldownUntilRef.current) return;
+    const remaining = captureCooldownUntilRef.current - performance.now();
+    if (remaining > 0) {
+      // Re-check once the cooldown expires instead of dropping this ready state.
+      const timer = window.setTimeout(() => setAutoCaptureTick((n) => n + 1), remaining + 40);
+      return () => window.clearTimeout(timer);
+    }
     handleCapture(true);
-  }, [autoCapture, status, review, sheet, capturing, detection.autoCaptureReady, handleCapture]);
+  }, [
+    autoCapture,
+    status,
+    review,
+    sheet,
+    capturing,
+    detection.autoCaptureReady,
+    handleCapture,
+    autoCaptureTick,
+  ]);
 
   const handlePreviewPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (status !== 'active' || review || sheet) return;
@@ -347,15 +368,15 @@ export function CameraScanner({
     onClose();
   };
 
-  const handleAddPage = (page: ScannedPage) => {
-    onAddPage(page);
+  const handleReviewReturnToCamera = (updatedPages: ScannedPage[]) => {
+    onReplacePages(updatedPages);
     setReview(null);
     captureCooldownUntilRef.current = performance.now() + 1400;
   };
 
-  const handleFinishFromReview = (page: ScannedPage) => {
+  const handleReviewOpenEditor = (updatedPages: ScannedPage[]) => {
     stop();
-    onFinish([...pages, page]);
+    onFinish(updatedPages);
   };
 
   const handleFilePicked = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -801,6 +822,7 @@ export function CameraScanner({
           exposureRange={exposureRange}
           exposureValue={exposureValue}
           onChangeExposure={setExposureValue}
+          photoResolution={resolution}
           canSwitchCamera={canSwitchCamera}
           onSwitchCamera={() => void handleSwitchCamera()}
         />
@@ -832,17 +854,14 @@ export function CameraScanner({
       )}
 
       {review && (
-        <CaptureReview
+        <ReviewScanScreen
           t={t}
+          language={language}
+          onChangeLanguage={onChangeLanguage}
           shot={review}
-          pageNumber={pages.length + 1}
-          queuedCount={pages.length}
-          onRetake={() => {
-            setReview(null);
-            captureCooldownUntilRef.current = performance.now() + 900;
-          }}
-          onAddPage={handleAddPage}
-          onFinish={handleFinishFromReview}
+          existingPages={pages}
+          onReturnToCamera={handleReviewReturnToCamera}
+          onOpenEditor={handleReviewOpenEditor}
           onNotify={onNotify}
         />
       )}
