@@ -10,6 +10,7 @@ import {
   Send,
   User,
 } from 'lucide-react';
+import developerPortrait from '../assets/images/developer-portrait.jpg';
 import {
   DEVELOPER_PROFILE,
   VERIFIED_PROJECT_TECH,
@@ -86,9 +87,8 @@ export function AboutView({ t, language, onNotify }: AboutViewProps) {
               <div className="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
                 {!portraitFailed ? (
                   <img
-                    src={DEVELOPER_PROFILE.portraitPath}
+                    src={developerPortrait}
                     alt={t.about.portraitAlt}
-                    referrerPolicy="no-referrer"
                     onError={() => setPortraitFailed(true)}
                     className="w-full h-full object-cover object-top"
                   />

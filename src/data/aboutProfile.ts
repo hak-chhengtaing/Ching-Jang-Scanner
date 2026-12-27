@@ -14,7 +14,6 @@ export interface SkillGroup {
 export const DEVELOPER_PROFILE = {
   fullName: 'Hak Chheng Taing',
   shortName: 'Chheng Taing',
-  portraitPath: '/assets/about/developer-portrait.jpg',
   portfolioUrl: 'https://chengtang.vercel.app/',
   email: 'hakchhengtang@gmail.com',
   telegramHandle: '@HAKCHHENGTAING',
