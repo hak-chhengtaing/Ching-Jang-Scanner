@@ -329,7 +329,7 @@ export function WatermarkPanel({ t, config, totalPages, onChange, onNotify }: Wa
               max={0.95}
               step={0.01}
               value={config.x}
-              aria-label="Watermark X position"
+              aria-label={t.common.watermarkXPosition}
               onChange={(e) =>
                 onChange((prev) => ({ ...prev, x: Number(e.target.value), position: 'custom' }))
               }
@@ -347,7 +347,7 @@ export function WatermarkPanel({ t, config, totalPages, onChange, onNotify }: Wa
               max={0.95}
               step={0.01}
               value={config.y}
-              aria-label="Watermark Y position"
+              aria-label={t.common.watermarkYPosition}
               onChange={(e) =>
                 onChange((prev) => ({ ...prev, y: Number(e.target.value), position: 'custom' }))
               }

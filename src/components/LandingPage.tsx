@@ -123,12 +123,12 @@ export function LandingPage({
             <button
               type="button"
               onClick={() => onChangeLanguage(language === 'en' ? 'km' : 'en')}
-              aria-label={t.lang.label}
-              title={t.lang.label}
+              aria-label={language === 'en' ? t.lang.km : t.lang.en}
+              title={language === 'en' ? t.lang.km : t.lang.en}
               className="inline-flex min-h-11 items-center gap-1.5 px-2.5 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Globe className="w-4 h-4 shrink-0" />
-              <span>{language === 'en' ? 'ភាសាខ្មែរ' : 'English'}</span>
+              <span>{language === 'en' ? t.lang.km : t.lang.en}</span>
             </button>
 
             <button

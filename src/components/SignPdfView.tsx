@@ -1292,7 +1292,7 @@ export function SignPdfView({
                         {isSelected && (
                           <span
                             onPointerDown={(e) => handleOverlayPointerDown(e, item, 'resize')}
-                            aria-label="Resize"
+                            aria-label={t.common.resize}
                             className="absolute -bottom-2.5 -right-2.5 w-6 h-6 sm:w-5 sm:h-5 rounded-full bg-blue-600 border-2 border-white shadow cursor-nwse-resize"
                           />
                         )}

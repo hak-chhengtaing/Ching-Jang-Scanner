@@ -1267,7 +1267,7 @@ export function DocumentEditor({
                     min={5}
                     max={95}
                     value={compareSplit}
-                    aria-label="Comparison split"
+                    aria-label={t.common.comparisonSplit}
                     onChange={(e) => setCompareSplit(Number(e.target.value))}
                     className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize"
                   />

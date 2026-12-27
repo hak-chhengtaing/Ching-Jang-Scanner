@@ -46,7 +46,7 @@ export function loadLanguagePreference(): AppLanguage {
   } catch {
     // Ignore storage access errors
   }
-  return 'en';
+  return 'km';
 }
 
 export function saveLanguagePreference(lang: AppLanguage): void {

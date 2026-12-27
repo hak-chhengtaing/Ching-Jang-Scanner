@@ -339,7 +339,7 @@ export function ScannerView({
                           type="button"
                           disabled={idx === 0}
                           onClick={() => moveQueueItem(idx, -1)}
-                          aria-label="Move page earlier"
+                          aria-label={t.common.movePageEarlier}
                           className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 dark:hover:bg-slate-700 dark:hover:text-white"
                         >
                           <ArrowLeft className="h-4 w-4" />
@@ -348,7 +348,7 @@ export function ScannerView({
                           type="button"
                           disabled={idx === queue.length - 1}
                           onClick={() => moveQueueItem(idx, 1)}
-                          aria-label="Move page later"
+                          aria-label={t.common.movePageLater}
                           className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 dark:hover:bg-slate-700 dark:hover:text-white"
                         >
                           <ArrowRight className="h-4 w-4" />
