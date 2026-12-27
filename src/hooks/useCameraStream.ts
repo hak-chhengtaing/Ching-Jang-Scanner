@@ -18,6 +18,13 @@ interface CapabilitiesExt extends MediaTrackCapabilities {
   exposureCompensation?: { min?: number; max?: number; step?: number };
   exposureMode?: string[];
   focusMode?: string[];
+  whiteBalanceMode?: string[];
+  imageStabilization?: string[];
+}
+
+export interface CameraResolution {
+  width: number;
+  height: number;
 }
 
 interface SettingsExt extends MediaTrackSettings {
@@ -41,6 +48,8 @@ export interface CameraStreamApi {
   exposureRange: CameraRange | null;
   exposureValue: number;
   setExposureValue: (value: number) => void;
+  /** Actual live stream resolution reported by the active camera track. */
+  resolution: CameraResolution | null;
   start: (mode?: FacingMode) => Promise<void>;
   stop: () => void;
   switchCamera: () => Promise<void>;
@@ -108,6 +117,7 @@ export function useCameraStream(): CameraStreamApi {
   const [zoomValue, setZoomValueState] = useState(1);
   const [exposureRange, setExposureRange] = useState<CameraRange | null>(null);
   const [exposureValue, setExposureValueState] = useState(0);
+  const [resolution, setResolution] = useState<CameraResolution | null>(null);
 
   const releaseStream = useCallback(() => {
     if (focusTimerRef.current != null) {
@@ -149,6 +159,7 @@ export function useCameraStream(): CameraStreamApi {
     zoomRangeRef.current = null;
     setExposureRange(null);
     exposureRangeRef.current = null;
+    setResolution(null);
   }, [releaseStream]);
 
   const applyTorch = useCallback(async (on: boolean): Promise<boolean> => {
@@ -189,18 +200,26 @@ export function useCameraStream(): CameraStreamApi {
         return;
       }
 
-      const idealConstraints: MediaStreamConstraints = {
-        video: {
-          facingMode: { ideal: mode },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
-        audio: false,
-      };
+      // "ideal" never over-constrains: the browser picks the closest supported mode.
+      // 4096×3072 targets high-megapixel 4:3 phone sensors without forcing 16:9 crop.
       const attempts: MediaStreamConstraints[] = [
         // Prefer the exact lens (rear by default) on phones; falls back smoothly on desktops.
-        { video: { facingMode: { exact: mode }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
-        idealConstraints,
+        {
+          video: { facingMode: { exact: mode }, width: { ideal: 4096 }, height: { ideal: 3072 } },
+          audio: false,
+        },
+        {
+          video: { facingMode: { ideal: mode }, width: { ideal: 4096 }, height: { ideal: 3072 } },
+          audio: false,
+        },
+        {
+          video: { facingMode: { exact: mode }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+          audio: false,
+        },
+        {
+          video: { facingMode: { ideal: mode }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false,
+        },
         { video: true, audio: false },
       ];
 
@@ -267,6 +286,49 @@ export function useCameraStream(): CameraStreamApi {
       capsRef.current = caps;
       torchRef.current = null;
       setTorchSupported(Boolean(caps.torch));
+
+      if (track) {
+        // Ask the track for the largest resolution this camera can actually deliver.
+        const capsSize = caps as { width?: { max?: number }; height?: { max?: number } };
+        const maxW = Number(capsSize.width?.max);
+        const maxH = Number(capsSize.height?.max);
+        const curW = Number(settings.width) || 0;
+        const curH = Number(settings.height) || 0;
+        if (Number.isFinite(maxW) && Number.isFinite(maxH) && maxW > curW && maxH > curH) {
+          try {
+            await track.applyConstraints({ width: { ideal: maxW }, height: { ideal: maxH } });
+          } catch {
+            // Some devices refuse renegotiation; keep the stream we already have.
+          }
+        }
+
+        // Prefer continuous autofocus, auto exposure, auto white balance and OIS when supported.
+        const advancedSettings: Record<string, unknown>[] = [];
+        if (caps.focusMode?.includes('continuous')) advancedSettings.push({ focusMode: 'continuous' });
+        if (caps.exposureMode?.includes('continuous')) advancedSettings.push({ exposureMode: 'continuous' });
+        if (caps.whiteBalanceMode?.includes('continuous')) {
+          advancedSettings.push({ whiteBalanceMode: 'continuous' });
+        }
+        if (Array.isArray(caps.imageStabilization) && caps.imageStabilization.includes('on')) {
+          advancedSettings.push({ imageStabilization: 'on' });
+        }
+        for (const setting of advancedSettings) {
+          try {
+            await track.applyConstraints({ advanced: [setting as unknown as MediaTrackConstraintSet] });
+          } catch {
+            // Individual advanced constraints are best-effort.
+          }
+        }
+
+        const finalSettings = (track.getSettings?.() ?? {}) as SettingsExt;
+        const finalW = Number(finalSettings.width);
+        const finalH = Number(finalSettings.height);
+        if (Number.isFinite(finalW) && Number.isFinite(finalH) && finalW > 0 && finalH > 0) {
+          setResolution({ width: finalW, height: finalH });
+        } else if (curW > 0 && curH > 0) {
+          setResolution({ width: curW, height: curH });
+        }
+      }
 
       const nextZoom = normalizeRange(caps.zoom);
       zoomRangeRef.current = nextZoom;
@@ -461,6 +523,7 @@ export function useCameraStream(): CameraStreamApi {
     exposureRange,
     exposureValue,
     setExposureValue,
+    resolution,
     start,
     stop,
     switchCamera,

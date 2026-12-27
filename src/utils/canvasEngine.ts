@@ -14,10 +14,72 @@ import {
   orderQuadCorners,
 } from './geometry';
 import { detectDocumentEdgesFromRgba } from './edgeDetection';
-import { applyFiltersAndAdjustments } from './imageFilters';
+import {
+  applyDocumentCleanInPlace,
+  applyFiltersAndAdjustments,
+  hasActiveClean,
+} from './imageFilters';
 
 const MAX_UPLOAD_DIMENSION = 2400;
 const THUMB_MAX_DIMENSION = 320;
+
+/** Conservative browser canvas limits that avoid crashes on iOS Safari and older devices. */
+export const MAX_CANVAS_EDGE = 8192;
+export const MAX_CANVAS_AREA = 16_000_000;
+
+/**
+ * Clamp dimensions to an optional long-edge cap and safe browser canvas limits.
+ * maxEdge <= 0 means "preserve native resolution" (limits still apply).
+ */
+export function fitDimensionsToCanvasLimits(
+  width: number,
+  height: number,
+  maxEdge = 0,
+): { width: number; height: number; scale: number } {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  let scale = 1;
+  const maxDim = Math.max(safeW, safeH);
+  if (maxEdge > 0 && maxDim > maxEdge) {
+    scale = Math.min(scale, maxEdge / maxDim);
+  }
+  if (maxDim * scale > MAX_CANVAS_EDGE) {
+    scale = Math.min(scale, MAX_CANVAS_EDGE / maxDim);
+  }
+  const area = safeW * safeH;
+  if (area * scale * scale > MAX_CANVAS_AREA) {
+    scale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / area));
+  }
+  scale = Math.min(scale, 1);
+  let outW = Math.max(1, Math.round(safeW * scale));
+  let outH = Math.max(1, Math.round(safeH * scale));
+  if (outW * outH > MAX_CANVAS_AREA) {
+    const shrink = Math.sqrt(MAX_CANVAS_AREA / (outW * outH)) * 0.999;
+    outW = Math.max(1, Math.floor(outW * shrink));
+    outH = Math.max(1, Math.floor(outH * shrink));
+  }
+  return { width: outW, height: outH, scale };
+}
+
+/** Estimate final pixel dimensions of a page after its crop and rotation. */
+export function computeEditedDimensions(
+  originalWidth: number,
+  originalHeight: number,
+  edits: PageEditState,
+): { width: number; height: number } {
+  let width = Math.max(1, originalWidth);
+  let height = Math.max(1, originalHeight);
+  if (edits.cropApplied && !isFullQuad(edits.cropQuad)) {
+    const dims = computeWarpedDimensions(orderQuadCorners(edits.cropQuad), width, height);
+    width = dims.width;
+    height = dims.height;
+  }
+  const rotation = ((edits.rotation % 360) + 360) % 360;
+  if (rotation === 90 || rotation === 270) {
+    return { width: height, height: width };
+  }
+  return { width, height };
+}
 
 export function generateId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -40,6 +102,8 @@ export async function processUploadedImageFile(file: File): Promise<{
   thumbnailDataUrl: string;
   width: number;
   height: number;
+  mime: string;
+  bytes: number;
 }> {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -58,9 +122,20 @@ export async function processUploadedImageFile(file: File): Promise<{
     ctx.drawImage(img, 0, 0, width, height);
 
     const isPng = file.type === 'image/png';
-    const originalDataUrl = canvas.toDataURL(isPng ? 'image/png' : 'image/jpeg', 0.9);
+    const mime = isPng ? 'image/png' : 'image/jpeg';
+    const originalDataUrl = canvas.toDataURL(mime, isPng ? undefined : 0.94);
     const thumbnailDataUrl = makeThumbnailFromCanvas(canvas);
-    return { originalDataUrl, thumbnailDataUrl, width, height };
+    const result = {
+      originalDataUrl,
+      thumbnailDataUrl,
+      width,
+      height,
+      mime,
+      bytes: estimateDataUrlBytes(originalDataUrl),
+    };
+    canvas.width = 0;
+    canvas.height = 0;
+    return result;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -137,9 +212,9 @@ export function warpPerspectiveCanvas(
   const ordered = orderQuadCorners(quad);
 
   const dims = computeWarpedDimensions(ordered, sw, sh);
-  const scale = Math.min(1, maxOutputEdge / Math.max(dims.width, dims.height));
-  const dw = Math.max(32, Math.round(dims.width * scale));
-  const dh = Math.max(32, Math.round(dims.height * scale));
+  const limit = fitDimensionsToCanvasLimits(dims.width, dims.height, maxOutputEdge);
+  const dw = Math.max(32, limit.width);
+  const dh = Math.max(32, limit.height);
 
   const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
   const dstCanvas = document.createElement('canvas');
@@ -371,7 +446,11 @@ export async function drawAnnotationsOnCanvas(
 
 /**
  * Full rendering pipeline for a scanned page:
- * Original -> (Optional Crop/Perspective Warp) -> Rotation/Flip/Straighten -> Filters & Adjustments -> Annotations.
+ * Original -> (Optional Crop/Perspective Warp) -> Rotation/Flip/Straighten
+ * -> Clean Document -> Filters & Adjustments -> Annotations.
+ *
+ * `maxEdge` defaults to a fast preview size; pass 0 to render at the original
+ * resolution (browser canvas limits still apply for safety).
  */
 export async function renderEditedPageToCanvas(
   originalDataUrl: string,
@@ -388,9 +467,9 @@ export async function renderEditedPageToCanvas(
   const bgColor = edits.backgroundColor || '#ffffff';
 
   const img = await loadImage(originalDataUrl);
-  const srcScale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
-  const sw = Math.max(1, Math.round(img.naturalWidth * srcScale));
-  const sh = Math.max(1, Math.round(img.naturalHeight * srcScale));
+  const srcDims = fitDimensionsToCanvasLimits(img.naturalWidth, img.naturalHeight, maxEdge);
+  const sw = srcDims.width;
+  const sh = srcDims.height;
 
   let workCanvas = document.createElement('canvas');
   workCanvas.width = sw;
@@ -399,10 +478,15 @@ export async function renderEditedPageToCanvas(
   if (!sctx) throw new Error('Canvas context unavailable');
   sctx.fillStyle = bgColor;
   sctx.fillRect(0, 0, sw, sh);
+  sctx.imageSmoothingEnabled = true;
+  sctx.imageSmoothingQuality = 'high';
   sctx.drawImage(img, 0, 0, sw, sh);
 
   if (applyCrop && !isFullQuad(edits.cropQuad)) {
-    workCanvas = warpPerspectiveCanvas(workCanvas, edits.cropQuad, maxEdge, bgColor);
+    const warped = warpPerspectiveCanvas(workCanvas, edits.cropQuad, maxEdge, bgColor);
+    workCanvas.width = 0;
+    workCanvas.height = 0;
+    workCanvas = warped;
   }
 
   workCanvas = rotateCanvas(
@@ -417,6 +501,9 @@ export async function renderEditedPageToCanvas(
   const wctx = workCanvas.getContext('2d', { willReadFrequently: true });
   if (wctx) {
     const imgData = wctx.getImageData(0, 0, workCanvas.width, workCanvas.height);
+    if (hasActiveClean(edits.clean)) {
+      applyDocumentCleanInPlace(imgData.data, workCanvas.width, workCanvas.height, edits.clean ?? {});
+    }
     applyFiltersAndAdjustments(
       imgData.data,
       workCanvas.width,
@@ -465,7 +552,7 @@ export function triggerDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 /** Estimate byte size of a base64 data URL. */

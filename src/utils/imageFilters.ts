@@ -1,5 +1,6 @@
 import {
   DEFAULT_ADJUSTMENTS,
+  type DocumentCleanOptions,
   type FilterPreset,
   type ImageAdjustments,
 } from '../types/scanner';
@@ -767,6 +768,102 @@ export function applySharpenInPlace(
         const laplacian = center * 4 - neighbors;
         data[idx + c] = clampByte(center + laplacian * k * 0.4);
       }
+    }
+  }
+}
+
+/** True when at least one Clean Document pass is enabled with non-zero strength. */
+export function hasActiveClean(clean?: Partial<DocumentCleanOptions> | null): boolean {
+  if (!clean) return false;
+  if ((clean.strength ?? 0) <= 0) return false;
+  return Boolean(clean.denoise || clean.reduceShadows || clean.whitenPaper || clean.textClarity);
+}
+
+/**
+ * Non-destructive "Clean Document" pipeline: reduces visual noise, evens out
+ * shadows, whitens paper, and sharpens text. When `preserveInk` is enabled,
+ * colored handwriting, stamps, and signatures keep their hue and are deepened
+ * instead of being thresholded away. Pure function — unit-testable in Node.
+ */
+export function applyDocumentCleanInPlace(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  clean: Partial<DocumentCleanOptions>,
+): void {
+  const strength = clamp(clean.strength ?? 60, 0, 100) / 100;
+  if (strength <= 0.01 || width < 3 || height < 3) return;
+  const preserveInk = clean.preserveInk ?? true;
+
+  if (clean.denoise) {
+    applyNoiseReductionInPlace(data, width, height, 0.55 * strength);
+  }
+
+  if (clean.reduceShadows) {
+    removeBackgroundIlluminationInPlace(data, width, height, 0.9 * strength, preserveInk);
+  }
+
+  if (clean.whitenPaper || clean.textClarity) {
+    const stats = computeLuminancePercentiles(data, 0.02, 0.96);
+    const clarity = clean.textClarity ? strength : 0;
+    const whiteStart = Math.min(200, Math.max(150, stats.high - 55 - strength * 14));
+    const whiteChromaLimit = preserveInk ? 46 : 110;
+
+    for (let i = 0; i < data.length; i += 4) {
+      let r = data[i];
+      let g = data[i + 1];
+      let b = data[i + 2];
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const chroma = maxC - minC;
+      const coloredInk = chroma > 40 && lum < 220;
+
+      if (
+        clean.whitenPaper &&
+        !(preserveInk && coloredInk) &&
+        chroma < whiteChromaLimit &&
+        lum > whiteStart
+      ) {
+        const t =
+          clamp((lum - whiteStart) / Math.max(12, 255 - whiteStart), 0, 1) * strength * 0.95;
+        r += (255 - r) * t;
+        g += (255 - g) * t;
+        b += (255 - b) * t;
+      }
+
+      if (clarity > 0) {
+        if (preserveInk && coloredInk) {
+          const boost = 1 + clarity * 0.4;
+          r = clampByte(lum + (r - lum) * boost);
+          g = clampByte(lum + (g - lum) * boost);
+          b = clampByte(lum + (b - lum) * boost);
+        } else {
+          const norm = clamp(lum / 255, 0, 1);
+          const curved =
+            norm < 0.5
+              ? 0.5 * Math.pow(norm * 2, 1 + clarity * 0.85)
+              : 1 - 0.5 * Math.pow((1 - norm) * 2, 1 + clarity * 0.85);
+          const target = curved * 255;
+          const shift = target - lum;
+          if (chroma > 24) {
+            const saturationBoost = 1 + clarity * 0.15;
+            r = clampByte(lum + (r - lum) * saturationBoost + shift);
+            g = clampByte(lum + (g - lum) * saturationBoost + shift);
+            b = clampByte(lum + (b - lum) * saturationBoost + shift);
+          } else {
+            r = g = b = clampByte(target);
+          }
+        }
+      }
+
+      data[i] = clampByte(r);
+      data[i + 1] = clampByte(g);
+      data[i + 2] = clampByte(b);
+    }
+
+    if (clarity > 0.01) {
+      applySharpenInPlace(data, width, height, clarity * 0.45);
     }
   }
 }

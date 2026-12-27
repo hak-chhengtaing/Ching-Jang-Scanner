@@ -142,6 +142,7 @@ export function ScannerView({
         onChangeLanguage={onChangeLanguage}
         pages={queue}
         onAddPage={(page) => setQueue((prev) => [...prev, page])}
+        onReplacePages={(pages) => setQueue(pages)}
         onRemovePage={(id) => setQueue((prev) => prev.filter((page) => page.id !== id))}
         onClearPages={() => setQueue([])}
         onFinish={(finalPages) => onFinishPages(finalPages)}

@@ -88,6 +88,25 @@ export const DEFAULT_ADJUSTMENTS: ImageAdjustments = {
   blur: 0,
 };
 
+/** Non-destructive "Clean Document" options applied before filters and adjustments. */
+export interface DocumentCleanOptions {
+  denoise: boolean;
+  reduceShadows: boolean;
+  whitenPaper: boolean;
+  textClarity: boolean;
+  preserveInk: boolean;
+  strength: number; // 0 to 100
+}
+
+export const DEFAULT_CLEAN_OPTIONS: DocumentCleanOptions = {
+  denoise: false,
+  reduceShadows: false,
+  whitenPaper: false,
+  textClarity: false,
+  preserveInk: true,
+  strength: 60,
+};
+
 export const FULL_QUAD: CropQuad = [
   { x: 0, y: 0 },
   { x: 1, y: 0 },
@@ -126,6 +145,8 @@ export interface PageEditState {
   cropApplied: boolean;
   cropPreset: CropPreset;
   annotations: AnnotationItem[];
+  /** Optional clean-document pipeline (applied before filter + adjustments). */
+  clean?: DocumentCleanOptions;
 }
 
 export const DEFAULT_EDIT_STATE: PageEditState = {
@@ -154,7 +175,38 @@ export interface ScannedPage {
   width: number;
   height: number;
   edits: PageEditState;
+  /** Original capture source metadata (format + byte size) when known. */
+  sourceMime?: string;
+  sourceBytes?: number;
   ocrText?: string;
+  createdAt: number;
+}
+
+export type ReviewExportFormat = 'image/jpeg' | 'image/png' | 'image/webp';
+export type ReviewExportResolution = 'original' | 'high' | 'standard';
+
+export interface ReviewExportSettings {
+  format: ReviewExportFormat;
+  quality: number; // 0.4..1.0 (ignored for lossless PNG)
+  resolution: ReviewExportResolution;
+}
+
+export const DEFAULT_REVIEW_EXPORT_SETTINGS: ReviewExportSettings = {
+  format: 'image/jpeg',
+  quality: 0.94,
+  resolution: 'original',
+};
+
+/** In-memory scan used by the Review Scan screen. Original is never overwritten. */
+export interface ReviewScanItem {
+  id: string;
+  originalDataUrl: string;
+  originalWidth: number;
+  originalHeight: number;
+  mime: string;
+  bytes: number;
+  thumbUrl: string;
+  edits: PageEditState;
   createdAt: number;
 }
 
