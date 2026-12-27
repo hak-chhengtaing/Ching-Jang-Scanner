@@ -421,6 +421,7 @@ export default function App() {
           onQuickTool={handleQuickTool}
         />
         <ToastContainer
+          t={t}
           toasts={toasts}
           onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))}
         />
@@ -444,6 +445,7 @@ export default function App() {
           onNotify={notify}
         />
         <ToastContainer
+          t={t}
           toasts={toasts}
           onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))}
         />
@@ -537,7 +539,7 @@ export default function App() {
               className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <Globe className="w-3.5 h-3.5" />
-              <span>{language === 'en' ? 'ភាសាខ្មែរ' : 'English'}</span>
+              <span>{language === 'en' ? t.lang.km : t.lang.en}</span>
             </button>
             <button
               type="button"
@@ -568,10 +570,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLanguage((l) => (l === 'en' ? 'km' : 'en'))}
-              aria-label={t.lang.label}
+              aria-label={language === 'en' ? t.lang.km : t.lang.en}
               className="inline-flex min-h-11 items-center justify-center rounded-lg px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
             >
-              {language === 'en' ? 'ខ្មែរ' : 'EN'}
+              {language === 'en' ? '🇰🇭 ខ្មែរ' : '🇬🇧 EN'}
             </button>
             <button
               type="button"
@@ -831,6 +833,7 @@ export default function App() {
 
       <LoadingScreen t={t} visible={isBootLoading} />
       <ToastContainer
+        t={t}
         toasts={toasts}
         onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))}
       />

@@ -38,8 +38,8 @@ export const translations = {
     },
     lang: {
       label: 'Language',
-      en: 'English',
-      km: 'ភាសាខ្មែរ',
+      en: '🇬🇧 English',
+      km: '🇰🇭 ភាសាខ្មែរ',
     },
     common: {
       cancel: 'Cancel',
@@ -80,6 +80,14 @@ export const translations = {
       error: 'Something went wrong',
       yes: 'Yes',
       no: 'No',
+      penThickness: 'Pen thickness',
+      resize: 'Resize',
+      comparisonSplit: 'Comparison split',
+      dismissNotification: 'Dismiss notification',
+      watermarkXPosition: 'Watermark X position',
+      watermarkYPosition: 'Watermark Y position',
+      movePageEarlier: 'Move page earlier',
+      movePageLater: 'Move page later',
     },
     landing: {
       heroEyebrow: 'Free · No Account Required · Browser-Only Processing',
@@ -1039,8 +1047,8 @@ export const translations = {
     },
     lang: {
       label: 'ភាសា',
-      en: 'English',
-      km: 'ភាសាខ្មែរ',
+      en: '🇬🇧 English',
+      km: '🇰🇭 ភាសាខ្មែរ',
     },
     common: {
       cancel: 'បោះបង់',
@@ -1081,6 +1089,14 @@ export const translations = {
       error: 'មានបញ្ហាបានកើតឡើង',
       yes: 'បាទ/ចាស',
       no: 'ទេ',
+      penThickness: 'កម្រាស់ប៊ិច',
+      resize: 'ប្តូរទំហំ',
+      comparisonSplit: 'ទីតាំងបំបែកសម្រាប់ប្រៀបធៀប',
+      dismissNotification: 'បិទការជូនដំណឹង',
+      watermarkXPosition: 'ទីតាំង Watermark តាមអ័ក្ស X',
+      watermarkYPosition: 'ទីតាំង Watermark តាមអ័ក្ស Y',
+      movePageEarlier: 'ផ្លាស់ទីទំព័រទៅមុន',
+      movePageLater: 'ផ្លាស់ទីទំព័រទៅក្រោយ',
     },
     landing: {
       heroEyebrow: 'ឥតគិតថ្លៃ · មិនបាច់ចុះឈ្មោះ · ដំណើរការក្នុងកម្មវិធីរុករក',

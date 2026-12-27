@@ -350,7 +350,7 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
                   min={2}
                   max={10}
                   value={penWidth}
-                  aria-label="Pen thickness"
+                  aria-label={t.common.penThickness}
                   onChange={(e) => setPenWidth(Number(e.target.value))}
                   className="w-20 cj-slider ml-1"
                 />
