@@ -6,7 +6,9 @@ import {
   Copy,
   Crop,
   Download,
+  EllipsisVertical,
   Eraser,
+  FileDown,
   FlipHorizontal2,
   FlipVertical2,
   GripVertical,
@@ -66,6 +68,7 @@ import {
 import { downloadDocumentAsPdf } from '../utils/pdfEngine';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PdfExportModal } from './PdfExportModal';
+import { SaveImageModal } from './SaveImageModal';
 import { SignatureModal } from './SignatureModal';
 
 type EditorRightTab = 'filters' | 'adjust' | 'crop' | 'annotate';
@@ -200,6 +203,8 @@ export function DocumentEditor({
 
   // Modals
   const [exportOpen, setExportOpen] = useState(false);
+  const [saveImageOpen, setSaveImageOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportProgress, setExportProgress] = useState('');
   const [confirmDeletePageId, setConfirmDeletePageId] = useState<string | null>(null);
@@ -966,21 +971,77 @@ export function DocumentEditor({
           <button
             type="button"
             onClick={handleManualSave}
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 sm:px-3 whitespace-nowrap"
+            className="hidden sm:inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Save className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t.common.save}</span>
+            <span>{t.common.save}</span>
           </button>
           <button
             type="button"
             onClick={() => setExportOpen(true)}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 sm:px-3.5 whitespace-nowrap"
+            className="hidden sm:inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>{t.editor.exportPdf}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+            aria-label={t.scanner.review.more}
+            aria-haspopup="menu"
+            aria-expanded={mobileMenuOpen}
+            className="inline-flex sm:hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <EllipsisVertical className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSaveImageOpen(true)}
+            title={t.scanner.save.saveImage}
+            aria-label={t.scanner.save.saveImage}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 sm:px-3.5 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{t.common.export}</span>
+            <span>{t.scanner.save.saveImage}</span>
           </button>
         </div>
       </header>
+
+      {mobileMenuOpen && (
+        <div className="sm:hidden fixed inset-0 z-40" onClick={() => setMobileMenuOpen(false)}>
+          <div
+            role="menu"
+            aria-label={t.scanner.review.more}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-3 top-14 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                void handleManualSave();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-3 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Save className="w-4 h-4 shrink-0" />
+              <span>{t.common.save}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setExportOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-3 text-left text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <FileDown className="w-4 h-4 shrink-0" />
+              <span>{t.editor.exportPdf}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 3-Column Editor Workspace (with bottom toolbar on mobile/tablet) */}
       <div className="flex-1 flex overflow-hidden relative">
@@ -2188,6 +2249,24 @@ export function DocumentEditor({
           };
           updateActivePageEdits((ed) => ({ ...ed, annotations: [...ed.annotations, placed] }));
         }}
+      />
+
+      <SaveImageModal
+        open={saveImageOpen}
+        t={t}
+        item={{
+          originalDataUrl: activePage.originalDataUrl,
+          originalWidth: activePage.width,
+          originalHeight: activePage.height,
+        }}
+        edits={activePage.edits}
+        pageIndex={Math.max(
+          0,
+          doc.pages.findIndex((p) => p.id === activePage.id),
+        )}
+        fileNameBase={doc.name}
+        onClose={() => setSaveImageOpen(false)}
+        onNotify={onNotify}
       />
 
       <PdfExportModal

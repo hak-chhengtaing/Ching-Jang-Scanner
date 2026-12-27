@@ -822,8 +822,19 @@ export function ReviewScanScreen({
         selectedIndex,
       );
       if (result === 'unsupported') {
-        setExportError(t.scanner.save.shareUnavailable);
-        onNotify('info', t.scanner.save.shareUnavailable);
+        // Fall back to a normal image download when file sharing is unavailable.
+        const res = await downloadScanImage(
+          selectedItem,
+          selectedItem.edits,
+          exportSettings,
+          selectedIndex,
+        );
+        setExportSuccess({
+          title: t.scanner.save.savedTitle,
+          note: t.scanner.save.savedNote,
+          detail: `${res.fileName} · ${res.width} × ${res.height} px · ${formatBytes(res.bytes)}`,
+        });
+        onNotify('success', `${t.scanner.save.savedTitle}: ${res.fileName}`);
       } else if (result === 'shared') {
         setExportSuccess({ title: t.scanner.save.shareImage, note: t.scanner.save.savedNote });
         onNotify('success', t.scanner.save.shareImage);

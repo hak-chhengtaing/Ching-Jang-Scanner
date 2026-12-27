@@ -91,4 +91,12 @@ test('export helpers produce readable labels, extensions and names', () => {
   assert.equal(extensionForFormat('image/webp'), 'webp');
   assert.equal(buildScanFilename(0, 'jpg'), 'ching-jang-scan-01.jpg');
   assert.equal(buildScanFilename(11, 'png'), 'ching-jang-scan-12.png');
+  assert.equal(
+    buildScanFilename(0, 'webp', 'Invoice 2026-0418 — Mekong Supply'),
+    'Invoice 2026-0418 — Mekong Supply-page-1.webp',
+  );
+  assert.equal(
+    buildScanFilename(2, 'png', 'bad/name:with*chars'),
+    'bad-name-with-chars-page-3.png',
+  );
 });

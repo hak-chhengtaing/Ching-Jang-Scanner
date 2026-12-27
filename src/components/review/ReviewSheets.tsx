@@ -986,17 +986,15 @@ export function ExportSheet({
           </span>
         </button>
 
-        {shareSupported && (
-          <button
-            type="button"
-            onClick={onShare}
-            disabled={busy}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50"
-          >
-            <Share2 className="h-4 w-4" />
-            <span>{copy.shareImage}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onShare}
+          disabled={busy}
+          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50"
+        >
+          <Share2 className="h-4 w-4" />
+          <span>{copy.shareImage}</span>
+        </button>
 
         {totalImages > 1 && (
           <button
@@ -1014,7 +1012,7 @@ export function ExportSheet({
       </div>
 
       <p className="mt-3 text-center text-[11px] leading-relaxed text-slate-400">
-        {copy.directSaveNote}
+        {shareSupported ? copy.directSaveNote : copy.shareFallbackNote}
       </p>
     </SheetShell>
   );

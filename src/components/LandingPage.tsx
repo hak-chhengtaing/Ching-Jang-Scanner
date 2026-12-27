@@ -76,7 +76,7 @@ export function LandingPage({
             <span className="sm:hidden">{t.brand.shortName}</span>
           </button>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav className="hidden xl:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
             <a
               href="#features"
               className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -155,7 +155,7 @@ export function LandingPage({
       <main>
         {/* Hero Banner */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-16 lg:pt-12 lg:pb-20">
-          <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 dark:border-slate-800 px-6 pt-9 pb-0 sm:px-10 sm:pt-12 sm:pb-0 lg:px-14 lg:py-16 lg:min-h-[460px] flex flex-col lg:flex-row lg:items-center bg-[#fcfcfa] dark:bg-slate-950">
+          <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 dark:border-slate-800 px-6 pt-9 pb-8 sm:px-10 sm:pt-12 sm:pb-10 lg:px-14 lg:py-16 lg:min-h-[460px] flex flex-col lg:flex-row lg:items-center bg-[#fcfcfa] dark:bg-slate-950">
             <div className="relative z-10 w-full max-w-xl lg:max-w-[54%] flex flex-col justify-center">
               <div className="flex items-center gap-3">
                 <BrandLogo
@@ -211,7 +211,7 @@ export function LandingPage({
 
             <div
               aria-hidden="true"
-              className="relative -mx-6 sm:-mx-10 mt-6 h-56 sm:h-72 lg:m-0 lg:absolute lg:inset-0 lg:h-full pointer-events-none select-none"
+              className="relative mt-8 w-full lg:m-0 lg:absolute lg:inset-0 lg:h-full pointer-events-none select-none"
             >
               <img
                 src={HERO_BANNER}
@@ -219,10 +219,8 @@ export function LandingPage({
                 loading="eager"
                 decoding="sync"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-[88%_center] lg:object-right dark:brightness-[0.9] dark:contrast-[1.06]"
+                className="mx-auto block h-auto w-full max-w-[520px] object-contain object-center lg:h-full lg:max-w-none lg:object-cover lg:object-right dark:brightness-[0.9] dark:contrast-[1.06]"
               />
-              {/* Mobile/Tablet top edge blend into card background */}
-              <div className="absolute inset-0 lg:hidden bg-gradient-to-b from-[#fcfcfa] via-transparent to-transparent via-[18%] dark:from-slate-950 dark:via-slate-950/25 dark:via-[24%] dark:to-slate-950/15" />
               {/* Desktop dark-mode left-to-right fade so copy stays high-contrast while illustration remains crisp */}
               <div className="hidden lg:block absolute inset-0 dark:bg-gradient-to-r dark:from-slate-950 dark:via-slate-950/92 dark:via-[46%] dark:to-slate-950/18" />
             </div>
@@ -378,10 +376,11 @@ export function LandingPage({
 
       {/* Quiet Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex items-center gap-2.5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-center md:justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-center gap-2.5 text-center">
             <BrandLogo size="xs" alt={t.brand.officialAlt} className="w-7 h-7 shrink-0" />
-            <span>{t.landing.footerCopyright}</span>
+            <span className="sm:hidden whitespace-nowrap">{t.landing.footerCopyrightShort}</span>
+            <span className="hidden sm:inline">{t.landing.footerCopyright}</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
             <button
