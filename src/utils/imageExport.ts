@@ -116,6 +116,7 @@ export async function renderScanToBlob(
   item: Pick<ReviewScanItem, 'originalDataUrl' | 'originalWidth' | 'originalHeight'>,
   edits: PageEditState,
   settings: ReviewExportSettings,
+  options: { includeAnnotations?: boolean } = {},
 ): Promise<ExportedScan> {
   if (!isExportFormatSupported(settings.format)) {
     throw new Error('format-unsupported');
@@ -126,7 +127,7 @@ export async function renderScanToBlob(
     { ...edits, backgroundColor: '#ffffff' },
     {
       maxEdge: plan.sourceMaxEdge,
-      includeAnnotations: false,
+      includeAnnotations: options.includeAnnotations ?? true,
       applyCrop: edits.cropApplied,
     },
   );
@@ -161,7 +162,11 @@ export async function renderScanToBlob(
   };
 }
 
-export function buildScanFilename(index: number, ext: string): string {
+export function buildScanFilename(index: number, ext: string, baseName?: string): string {
+  if (baseName && baseName.trim()) {
+    const safe = sanitizeFilename(baseName, 'ching-jang-scan');
+    return `${safe}-page-${index + 1}.${ext}`;
+  }
   return `ching-jang-scan-${String(index + 1).padStart(2, '0')}.${ext}`;
 }
 
@@ -175,9 +180,12 @@ export async function downloadScanImage(
   edits: PageEditState,
   settings: ReviewExportSettings,
   index: number,
+  options: { fileNameBase?: string; includeAnnotations?: boolean } = {},
 ): Promise<ScanDownloadResult> {
-  const out = await renderScanToBlob(item, edits, settings);
-  const fileName = buildScanFilename(index, out.ext);
+  const out = await renderScanToBlob(item, edits, settings, {
+    includeAnnotations: options.includeAnnotations,
+  });
+  const fileName = buildScanFilename(index, out.ext, options.fileNameBase);
   triggerDownload(out.blob, fileName);
   return { ...out, fileName };
 }
@@ -206,10 +214,13 @@ export async function shareScanImage(
   edits: PageEditState,
   settings: ReviewExportSettings,
   index: number,
+  options: { fileNameBase?: string; includeAnnotations?: boolean } = {},
 ): Promise<'shared' | 'unsupported' | 'cancelled'> {
   if (!canShareImageFiles()) return 'unsupported';
-  const out = await renderScanToBlob(item, edits, settings);
-  const fileName = buildScanFilename(index, out.ext);
+  const out = await renderScanToBlob(item, edits, settings, {
+    includeAnnotations: options.includeAnnotations,
+  });
+  const fileName = buildScanFilename(index, out.ext, options.fileNameBase);
   const file = new File([out.blob], fileName, { type: out.mime });
   if (!navigator.canShare({ files: [file] })) return 'unsupported';
   try {
