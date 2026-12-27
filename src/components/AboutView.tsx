@@ -85,13 +85,7 @@ export function AboutView({ t, language, onNotify }: AboutViewProps) {
             <div className="md:col-span-4 lg:col-span-3 flex justify-center md:justify-start">
               <div className="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
                 {!portraitFailed ? (
-                  <img
-                    src={DEVELOPER_PROFILE.portraitPath}
-                    alt={t.about.portraitAlt}
-                    referrerPolicy="no-referrer"
-                    onError={() => setPortraitFailed(true)}
-                    className="w-full h-full object-cover object-top"
-                  />
+                  <img alt="Hak Chheng Taing Student Portrait" width="128" height="128" loading="eager" referrerpolicy="no-referrer" class="w-full h-full object-cover rounded-xl" src="/assets/student-portrait.jpg">
                 ) : (
                   <div className="flex flex-col items-center justify-center text-slate-500 dark:text-slate-400">
                     <User className="w-10 h-10 mb-1" />
