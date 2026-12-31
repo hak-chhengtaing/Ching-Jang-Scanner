@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { BrandLogo } from './components/BrandLogo';
+import { ExportDialog, type ExportDialogSource } from './components/common/ExportDialog';
 import { LandingPage } from './components/LandingPage';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PdfExportModal } from './components/PdfExportModal';
@@ -42,8 +43,10 @@ import { generateId, processUploadedImageFile } from './utils/canvasEngine';
 import { formatBytes } from './utils/pdfUtils';
 import { seedSampleDataIfFirstRun } from './utils/sampleDocs';
 import {
-  MAX_IMAGE_FILE_BYTES,
-  validateScanImageFiles,
+  MAX_IMAGE_FILE_MB,
+  MAX_PDF_FILE_MB,
+  validateImageFilesWithSignatures,
+  validatePdfFiles,
 } from './utils/uploadValidation';
 
 // Heavy workspace views are code-split so the landing screen and first paint
@@ -104,6 +107,7 @@ import {
   getStorageStats,
   loadLanguagePreference,
   loadThemePreference,
+  requestPersistentStorage,
   restoreBackupJson,
   saveDocument,
   saveFolder,
@@ -147,6 +151,9 @@ export default function App() {
     dbBytes: 0,
     quotaBytes: null,
     usageBytes: null,
+    remainingBytes: null,
+    usagePct: null,
+    warningLevel: 'unknown',
     docCount: 0,
     pageCount: 0,
   });
@@ -234,6 +241,7 @@ export default function App() {
     }, 650);
     (async () => {
       try {
+        void requestPersistentStorage();
         await seedSampleDataIfFirstRun();
         if (active) await refreshLibrary();
       } catch {
@@ -274,7 +282,13 @@ export default function App() {
   };
 
   const handleQuickUploadImages = async (files: File[]) => {
-    const validation = validateScanImageFiles(files);
+    const validation = await validateImageFilesWithSignatures(files);
+    if (validation.heic.length > 0) {
+      notify('warning', t.validation.heicTitle);
+    }
+    if (validation.invalidSignature.length > 0) {
+      notify('error', t.validation.invalidImageSignature);
+    }
     if (validation.unsupported.length > 0) {
       notify(
         'error',
@@ -286,7 +300,7 @@ export default function App() {
         'warning',
         formatTranslation(t.common.tooLargeImagesSkipped, {
           count: validation.tooLarge.length,
-          max: MAX_IMAGE_FILE_BYTES / (1024 * 1024),
+          max: MAX_IMAGE_FILE_MB,
         }),
       );
     }
@@ -301,12 +315,29 @@ export default function App() {
       if (validation.rejected.length === 0) notify('error', t.dashboard.invalidFile);
       return;
     }
+    if (storageStats && storageStats.warningLevel !== 'ok' && storageStats.usagePct !== null) {
+      notify(
+        'warning',
+        formatTranslation(t.validation.batchStorageWarning, { pct: storageStats.usagePct }),
+      );
+    }
     try {
       const pages: ScannedPage[] = [];
       let failedCount = 0;
       for (const file of valid) {
         try {
           const res = await processUploadedImageFile(file);
+          if (res.wasResized && res.originalWidth && res.originalHeight) {
+            notify(
+              'info',
+              formatTranslation(t.validation.resizedToCanvasLimit, {
+                w: res.width,
+                h: res.height,
+                ow: res.originalWidth,
+                oh: res.originalHeight,
+              }),
+            );
+          }
           pages.push({
             id: generateId('page'),
             originalDataUrl: res.originalDataUrl,
@@ -347,14 +378,41 @@ export default function App() {
   };
 
   const handleQuickImportPdf = async (file: File) => {
+    const validation = await validatePdfFiles([file]);
+    if (validation.empty.length > 0) {
+      notify('error', t.validation.pdfEmpty);
+      return;
+    }
+    if (validation.tooLarge.length > 0) {
+      notify(
+        'error',
+        formatTranslation(t.validation.pdfTooLarge, {
+          count: validation.tooLarge.length,
+          max: MAX_PDF_FILE_MB,
+        }),
+      );
+      return;
+    }
+    if (validation.invalidSignature.length > 0 || validation.unsupported.length > 0) {
+      notify('error', t.validation.invalidPdfSignature);
+      return;
+    }
+    const safeFile = validation.accepted[0];
+    if (!safeFile) return;
+    if (storageStats && storageStats.warningLevel !== 'ok' && storageStats.usagePct !== null) {
+      notify(
+        'warning',
+        formatTranslation(t.validation.batchStorageWarning, { pct: storageStats.usagePct }),
+      );
+    }
     try {
       const { importPdfFileAsPages } = await import('./utils/pdfEngine');
-      const pages = await importPdfFileAsPages(file);
+      const pages = await importPdfFileAsPages(safeFile);
       if (pages.length === 0) {
         notify('error', t.pdfTools.failed);
         return;
       }
-      await handleCreateDocFromPages(pages, file.name.replace(/\.pdf$/i, ''));
+      await handleCreateDocFromPages(pages, safeFile.name.replace(/\.pdf$/i, ''));
       notify('success', t.dashboard.pdfImported);
     } catch {
       notify('error', t.pdfTools.failed);
@@ -452,17 +510,29 @@ export default function App() {
     await refreshLibrary();
   };
 
+  const [pdfExportSource, setPdfExportSource] = useState<ExportDialogSource | null>(null);
+  const [pdfExportDialogOpen, setPdfExportDialogOpen] = useState(false);
+
   const handleExportModalSubmit = async (settings: PdfExportSettings) => {
     if (!exportingDoc) return;
     setExportBusy(true);
     try {
-      const { downloadDocumentAsPdf } = await import('./utils/pdfEngine');
-      await downloadDocumentAsPdf(
+      const { exportPagesToPdfBytes } = await import('./utils/pdfEngine');
+      const { sanitizeFilename } = await import('./utils/pdfUtils');
+      const bytes = await exportPagesToPdfBytes(
         exportingDoc.pages,
         settings,
-        settings.title || exportingDoc.name,
         (cur, tot) => setExportProgress(`${cur}/${tot}`),
       );
+      const safeName = sanitizeFilename(settings.title || exportingDoc.name, 'document');
+      setPdfExportSource({
+        kind: 'file',
+        blob: new Blob([bytes as BlobPart], { type: 'application/pdf' }),
+        fileName: `${safeName}.pdf`,
+        mimeType: 'application/pdf',
+        fileLabel: 'PDF',
+      });
+      setPdfExportDialogOpen(true);
       notify('success', t.pdfExport.exportSuccess);
       setExportingDoc(null);
     } catch {
@@ -816,8 +886,9 @@ export default function App() {
             onChangeTheme={setTheme}
             storageStats={storageStats}
             onImportBackupJson={async (json) => {
-              await restoreBackupJson(json);
+              const result = await restoreBackupJson(json);
               await refreshLibrary();
+              return result;
             }}
             onClearAllData={async () => {
               await clearAllLocalData();
@@ -959,6 +1030,14 @@ export default function App() {
           onExport={handleExportModalSubmit}
         />
       )}
+
+      <ExportDialog
+        open={pdfExportDialogOpen}
+        t={t}
+        source={pdfExportSource}
+        onClose={() => setPdfExportDialogOpen(false)}
+        onNotify={notify}
+      />
 
       <LoadingScreen t={t} visible={isBootLoading} />
       <ToastContainer

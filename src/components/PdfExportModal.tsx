@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, X } from 'lucide-react';
 import type { TranslationDict } from '../i18n/translations';
 import {
@@ -58,6 +58,17 @@ export function PdfExportModal({
     [targetPageCount, settings.quality, settings.dpi, sourceTotalBytes],
   );
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !exporting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, exporting, onClose]);
+
   if (!open) return null;
 
   const handleCompressionChange = (level: PdfCompression) => {
@@ -91,7 +102,7 @@ export function PdfExportModal({
             disabled={exporting}
             onClick={onClose}
             aria-label={t.common.close}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-4 h-4" />
           </button>
@@ -388,7 +399,7 @@ export function PdfExportModal({
               type="button"
               disabled={exporting}
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              className="min-h-11 px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
             >
               {t.common.cancel}
             </button>
@@ -396,7 +407,7 @@ export function PdfExportModal({
               type="button"
               disabled={exporting}
               onClick={() => onExport(settings)}
-              className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
+              className="inline-flex min-h-11 items-center gap-2 px-5 py-2 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
             >
               {exporting ? (
                 <>

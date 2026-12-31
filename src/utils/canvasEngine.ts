@@ -20,7 +20,6 @@ import {
   hasActiveClean,
 } from './imageFilters';
 
-const MAX_UPLOAD_DIMENSION = 2400;
 const THUMB_MAX_DIMENSION = 320;
 
 /** Conservative browser canvas limits that avoid crashes on iOS Safari and older devices. */
@@ -96,46 +95,99 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/** Read a File into a resized JPEG/PNG dataURL + dimensions + thumbnail. */
-export async function processUploadedImageFile(file: File): Promise<{
+/** Read a File into a dataURL preserving PNG/WebP transparency and original resolution whenever browser canvas limits allow. */
+export async function processUploadedImageFile(
+  file: File,
+  options: { maxDimension?: number } = {},
+): Promise<{
   originalDataUrl: string;
   thumbnailDataUrl: string;
   width: number;
   height: number;
+  originalWidth: number;
+  originalHeight: number;
   mime: string;
   bytes: number;
+  wasResized: boolean;
 }> {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await loadImage(objectUrl);
-    const scale = Math.min(1, MAX_UPLOAD_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight));
-    const width = Math.max(1, Math.round(img.naturalWidth * scale));
-    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const originalWidth = img.naturalWidth;
+    const originalHeight = img.naturalHeight;
+
+    const maxEdgeCap = options.maxDimension && options.maxDimension > 0 ? options.maxDimension : 0;
+    const fit = fitDimensionsToCanvasLimits(originalWidth, originalHeight, maxEdgeCap);
+    const width = fit.width;
+    const height = fit.height;
+    const wasResized = width < originalWidth || height < originalHeight;
+
+    const lowerType = (file.type || '').toLowerCase();
+    const lowerName = (file.name || '').toLowerCase();
+    const isPng = lowerType === 'image/png' || lowerName.endsWith('.png');
+    const isWebp = lowerType === 'image/webp' || lowerName.endsWith('.webp');
+    const isTransparentCapable = isPng || isWebp;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context unavailable');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D context unavailable');
+      if (isTransparentCapable) {
+        ctx.clearRect(0, 0, width, height);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, width, height);
 
-    const isPng = file.type === 'image/png';
-    const mime = isPng ? 'image/png' : 'image/jpeg';
-    const originalDataUrl = canvas.toDataURL(mime, isPng ? undefined : 0.94);
-    const thumbnailDataUrl = makeThumbnailFromCanvas(canvas);
-    const result = {
-      originalDataUrl,
-      thumbnailDataUrl,
-      width,
-      height,
-      mime,
-      bytes: estimateDataUrlBytes(originalDataUrl),
-    };
-    canvas.width = 0;
-    canvas.height = 0;
-    return result;
+      const thumbnailDataUrl = makeThumbnailFromCanvas(canvas);
+      let mime = isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg';
+      let originalDataUrl: string;
+
+      if (!wasResized && (isPng || isWebp || lowerType === 'image/jpeg' || lowerType === 'image/jpg')) {
+        originalDataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Failed to read image file'));
+          reader.readAsDataURL(file);
+        });
+        mime = file.type || mime;
+      } else if (isWebp) {
+        const probe = canvas.toDataURL('image/webp', 0.96);
+        if (probe.startsWith('data:image/webp')) {
+          originalDataUrl = probe;
+          mime = 'image/webp';
+        } else {
+          originalDataUrl = canvas.toDataURL('image/png');
+          mime = 'image/png';
+        }
+      } else if (isPng) {
+        originalDataUrl = canvas.toDataURL('image/png');
+        mime = 'image/png';
+      } else {
+        originalDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+        mime = 'image/jpeg';
+      }
+
+      return {
+        originalDataUrl,
+        thumbnailDataUrl,
+        width,
+        height,
+        originalWidth,
+        originalHeight,
+        mime,
+        bytes: estimateDataUrlBytes(originalDataUrl),
+        wasResized,
+      };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -224,8 +276,12 @@ export function warpPerspectiveCanvas(
   if (!srcCtx || !dstCtx) return srcCanvas;
 
   if (isFullQuad(ordered)) {
-    dstCtx.fillStyle = bgColor;
-    dstCtx.fillRect(0, 0, dw, dh);
+    if (bgColor === 'transparent') {
+      dstCtx.clearRect(0, 0, dw, dh);
+    } else {
+      dstCtx.fillStyle = bgColor;
+      dstCtx.fillRect(0, 0, dw, dh);
+    }
     dstCtx.drawImage(srcCanvas, 0, 0, dw, dh);
     return dstCanvas;
   }
@@ -344,8 +400,12 @@ export function rotateCanvas(
   const ctx = out.getContext('2d');
   if (!ctx) return srcCanvas;
 
-  ctx.fillStyle = bgColor || '#ffffff';
-  ctx.fillRect(0, 0, baseW, baseH);
+  if (bgColor === 'transparent') {
+    ctx.clearRect(0, 0, baseW, baseH);
+  } else {
+    ctx.fillStyle = bgColor || '#ffffff';
+    ctx.fillRect(0, 0, baseW, baseH);
+  }
 
   ctx.save();
   ctx.translate(baseW / 2, baseH / 2);
@@ -464,7 +524,7 @@ export async function renderEditedPageToCanvas(
   const maxEdge = options.maxEdge ?? 1600;
   const includeAnnotations = options.includeAnnotations ?? true;
   const applyCrop = options.applyCrop ?? edits.cropApplied;
-  const bgColor = edits.backgroundColor || '#ffffff';
+  const bgColor = edits.backgroundColor ?? '#ffffff';
 
   const img = await loadImage(originalDataUrl);
   const srcDims = fitDimensionsToCanvasLimits(img.naturalWidth, img.naturalHeight, maxEdge);
@@ -476,8 +536,12 @@ export async function renderEditedPageToCanvas(
   workCanvas.height = sh;
   const sctx = workCanvas.getContext('2d', { willReadFrequently: true });
   if (!sctx) throw new Error('Canvas context unavailable');
-  sctx.fillStyle = bgColor;
-  sctx.fillRect(0, 0, sw, sh);
+  if (bgColor === 'transparent') {
+    sctx.clearRect(0, 0, sw, sh);
+  } else {
+    sctx.fillStyle = bgColor;
+    sctx.fillRect(0, 0, sw, sh);
+  }
   sctx.imageSmoothingEnabled = true;
   sctx.imageSmoothingQuality = 'high';
   sctx.drawImage(img, 0, 0, sw, sh);
@@ -543,16 +607,22 @@ export function canvasToDataUrl(
   return canvas.toDataURL(mimeType, quality);
 }
 
-/** Trigger a local file download without popups. */
-export function triggerDownload(blob: Blob, filename: string): void {
+/** Trigger a local file download without popups, keeping Object URLs alive longer for large mobile files. */
+export function triggerDownload(
+  blob: Blob,
+  filename: string,
+  revokeAfterMs?: number,
+): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  const ttl = revokeAfterMs ?? (blob.size >= 2 * 1024 * 1024 ? 60_000 : 30_000);
+  window.setTimeout(() => URL.revokeObjectURL(url), ttl);
 }
 
 /** Estimate byte size of a base64 data URL. */

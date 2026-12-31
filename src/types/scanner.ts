@@ -295,7 +295,8 @@ export type PdfToolTab =
   | 'organize'
   | 'edit-sign'
   | 'compress'
-  | 'unlock';
+  | 'unlock'
+  | 'txt-to-pdf';
 
 export type PdfSignItemType = 'signature' | 'date' | 'text' | 'initials' | 'checkmark' | 'cross';
 

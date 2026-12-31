@@ -46,11 +46,16 @@ import {
 } from '../../utils/canvasEngine';
 import { clamp, isFullQuad, orderQuadCorners } from '../../utils/geometry';
 import {
+  downloadBlobFile,
+  sharePreparedFile,
+} from '../../utils/exportEngine';
+import {
+  buildScanFilename,
   canShareImageFiles,
   downloadScanImage,
   downloadScansAsZip,
   formatLabelFromMime,
-  shareScanImage,
+  renderScanToBlob,
 } from '../../utils/imageExport';
 import { fitContainRect, quadArea } from '../../utils/liveDetection';
 import { formatBytes } from '../../utils/pdfUtils';
@@ -807,6 +812,54 @@ export function ReviewScanScreen({
     }
   };
 
+  // Pre-prepare the shareable File whenever the Export sheet is open so tapping
+  // Share invokes navigator.share() synchronously inside the user gesture (critical on iOS Safari/Chrome).
+  const preparedShareRef = useRef<{ file: File; key: string; bytes: number; width: number; height: number } | null>(null);
+  const selectedShareKey = selectedItem
+    ? `${selectedItem.id}:${selectedItem.edits.rotation}:${selectedItem.edits.filter}:${exportSettings.format}:${exportSettings.quality}:${exportSettings.resolution}`
+    : '';
+
+  useEffect(() => {
+    if (activeSheet !== 'export' || !selectedItem) {
+      preparedShareRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const key = selectedShareKey;
+    const timer = window.setTimeout(() => {
+      renderScanToBlob(
+        {
+          originalDataUrl: selectedItem.originalDataUrl,
+          originalWidth: selectedItem.originalWidth,
+          originalHeight: selectedItem.originalHeight,
+        },
+        selectedItem.edits,
+        exportSettings,
+      )
+        .then((rendered) => {
+          if (cancelled) return;
+          const fileName = buildScanFilename(selectedIndex, rendered.ext);
+          const file = new File([rendered.blob], fileName, {
+            type: rendered.blob.type || exportSettings.format,
+          });
+          preparedShareRef.current = {
+            file,
+            key,
+            bytes: rendered.bytes,
+            width: rendered.width,
+            height: rendered.height,
+          };
+        })
+        .catch(() => {
+          if (!cancelled) preparedShareRef.current = null;
+        });
+    }, 100);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeSheet, selectedItem, selectedShareKey, selectedIndex, exportSettings]);
+
   const handleShareSingle = async () => {
     if (!selectedItem || exportingRef.current) return;
     exportingRef.current = true;
@@ -814,27 +867,47 @@ export function ReviewScanScreen({
     setExportSuccess(null);
     setExporting('share');
     try {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
-      const result = await shareScanImage(
-        selectedItem,
+      const prepared = preparedShareRef.current;
+      if (prepared && prepared.key === selectedShareKey) {
+        const result = await sharePreparedFile(prepared.file, prepared.file.name);
+        if (result === 'unsupported') {
+          downloadBlobFile(prepared.file, prepared.file.name);
+          setExportSuccess({
+            title: t.scanner.save.savedTitle,
+            note: t.scanner.save.savedNote,
+            detail: `${prepared.file.name} · ${prepared.width} × ${prepared.height} px · ${formatBytes(prepared.bytes)}`,
+          });
+          onNotify('success', `${t.scanner.save.savedTitle}: ${prepared.file.name}`);
+        } else if (result === 'shared') {
+          setExportSuccess({ title: t.scanner.save.shareImage, note: t.scanner.save.savedNote });
+          onNotify('success', t.scanner.save.shareImage);
+        }
+        return;
+      }
+
+      // If user tapped Share before background prep finished, prepare immediately (no setTimeout!)
+      const rendered = await renderScanToBlob(
+        {
+          originalDataUrl: selectedItem.originalDataUrl,
+          originalWidth: selectedItem.originalWidth,
+          originalHeight: selectedItem.originalHeight,
+        },
         selectedItem.edits,
         exportSettings,
-        selectedIndex,
       );
+      const fileName = buildScanFilename(selectedIndex, rendered.ext);
+      const file = new File([rendered.blob], fileName, {
+        type: rendered.blob.type || exportSettings.format,
+      });
+      const result = await sharePreparedFile(file, fileName);
       if (result === 'unsupported') {
-        // Fall back to a normal image download when file sharing is unavailable.
-        const res = await downloadScanImage(
-          selectedItem,
-          selectedItem.edits,
-          exportSettings,
-          selectedIndex,
-        );
+        downloadBlobFile(rendered.blob, fileName);
         setExportSuccess({
           title: t.scanner.save.savedTitle,
           note: t.scanner.save.savedNote,
-          detail: `${res.fileName} · ${res.width} × ${res.height} px · ${formatBytes(res.bytes)}`,
+          detail: `${fileName} · ${rendered.width} × ${rendered.height} px · ${formatBytes(rendered.bytes)}`,
         });
-        onNotify('success', `${t.scanner.save.savedTitle}: ${res.fileName}`);
+        onNotify('success', `${t.scanner.save.savedTitle}: ${fileName}`);
       } else if (result === 'shared') {
         setExportSuccess({ title: t.scanner.save.shareImage, note: t.scanner.save.savedNote });
         onNotify('success', t.scanner.save.shareImage);

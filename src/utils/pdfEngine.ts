@@ -23,7 +23,13 @@ import {
   resolvePageNumberLabel,
   resolveWatermarkTargetPages,
 } from './pageNumberUtils';
-import { getCompressionPreset, sanitizeFilename } from './pdfUtils';
+import {
+  getCompressionPreset,
+  hasNonWinAnsiText,
+  resolveEffectiveExportEdge,
+  sanitizeFilename,
+  toPdfWinAnsiSafe,
+} from './pdfUtils';
 
 // Configure local bundled PDF.js worker so PDF rendering stays 100% offline
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -68,7 +74,7 @@ export async function exportPagesToPdfBytes(
   const marginPt = mmToPt(Math.max(0, settings.marginMm));
   const preset = getCompressionPreset(settings.compression);
   const maxEdge = Math.max(800, Math.round((settings.dpi / 150) * 1600));
-  const effectiveEdge = Math.min(maxEdge, Math.max(preset.maxEdgePx, maxEdge));
+  const effectiveEdge = resolveEffectiveExportEdge(maxEdge, preset.maxEdgePx);
   const jpegQuality = Math.min(0.95, Math.max(0.32, settings.quality));
 
   for (let i = 0; i < pages.length; i++) {
@@ -119,22 +125,22 @@ export async function exportPagesToPdfBytes(
       height: drawH,
     });
 
-    // Optional watermark text (ASCII safe fallback for Helvetica standard font)
+    // Optional watermark text (renders Khmer/Unicode cleanly via offscreen canvas PNG)
     if (settings.watermarkText.trim()) {
-      const safeWm = toPdfWinAnsiSafe(settings.watermarkText.trim());
-      if (safeWm) {
-        const wmSize = Math.min(54, Math.max(24, pageSize.width * 0.085));
-        const textWidth = boldFont.widthOfTextAtSize(safeWm, wmSize);
-        pdfPage.drawText(safeWm, {
-          x: pageSize.width / 2 - (textWidth / 2) * 0.72,
-          y: pageSize.height / 2 - wmSize * 0.8,
-          size: wmSize,
-          font: boldFont,
-          color: rgb(0.35, 0.4, 0.48),
-          opacity: settings.watermarkOpacity ?? 0.16,
-          rotate: degrees(35),
-        });
-      }
+      const wmText = settings.watermarkText.trim();
+      const wmSize = Math.min(54, Math.max(24, pageSize.width * 0.085));
+      await drawTextWithUnicodeSupport(pdfDoc, pdfPage, wmText, {
+        font: boldFont,
+        fontFamily: 'helvetica',
+        bold: true,
+        italic: false,
+        size: wmSize,
+        colorHex: '#59667a',
+        opacity: settings.watermarkOpacity ?? 0.16,
+        rotateDegCCW: 35,
+        centerX: pageSize.width / 2,
+        centerY: pageSize.height / 2,
+      });
     }
 
     if (settings.includePageNumbers) {
@@ -153,9 +159,147 @@ export async function exportPagesToPdfBytes(
   return pdfDoc.save();
 }
 
-/** Avoid pdf-lib WinAnsi encoding crash when user types non-Latin watermark text. */
-function toPdfWinAnsiSafe(input: string): string {
-  return input.replace(/[^\x20-\x7E\xA0-\xFF]/g, '').trim();
+function cssFontFamilyForPdf(family: WatermarkFontFamily): string {
+  if (family === 'times') return '"Noto Sans Khmer", "Battambang", Georgia, "Times New Roman", serif';
+  if (family === 'courier') return '"Noto Sans Khmer", "Battambang", "JetBrains Mono", monospace';
+  return '"Noto Sans Khmer", "Battambang", "Plus Jakarta Sans", Helvetica, Arial, sans-serif';
+}
+
+/** Rasterize Unicode (e.g. Khmer) text onto a transparent PNG so pdf-lib can embed it without bundling TTF fonts. */
+function renderUnicodeTextToPng(
+  text: string,
+  sizePt: number,
+  options: {
+    fontFamily: WatermarkFontFamily;
+    bold: boolean;
+    italic: boolean;
+    colorHex: string;
+  },
+): { dataUrl: string; widthPt: number; heightPt: number } | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const scale = 3; // crisp 216 DPI text raster
+  const pxSize = Math.max(12, sizePt * scale);
+  const fontSpec = `${options.italic ? 'italic ' : ''}${options.bold ? '700 ' : '400 '}${pxSize}px ${cssFontFamilyForPdf(options.fontFamily)}`;
+  ctx.font = fontSpec;
+  const metrics = ctx.measureText(text);
+  const padX = Math.ceil(pxSize * 0.35);
+  const padY = Math.ceil(pxSize * 0.55); // room for Khmer subscripts & upper vowels
+  const ascent = metrics.actualBoundingBoxAscent || pxSize * 0.9;
+  const descent = metrics.actualBoundingBoxDescent || pxSize * 0.5;
+  const widthPx = Math.max(4, Math.ceil(metrics.width + padX * 2));
+  const heightPx = Math.max(4, Math.ceil(ascent + descent + padY * 2));
+
+  canvas.width = widthPx;
+  canvas.height = heightPx;
+  ctx.font = fontSpec;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = options.colorHex || '#0f172a';
+  ctx.fillText(text, padX, padY + ascent);
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    widthPt: widthPx / scale,
+    heightPt: heightPx / scale,
+  };
+}
+
+/** Draw text with standard WinAnsi font for Latin text, or crisp canvas PNG for Khmer/Unicode text. */
+async function drawTextWithUnicodeSupport(
+  pdfDoc: PDFDocument,
+  page: ReturnType<PDFDocument['addPage']>,
+  text: string,
+  opts: {
+    font: Awaited<ReturnType<PDFDocument['embedFont']>>;
+    fontFamily: WatermarkFontFamily;
+    bold: boolean;
+    italic: boolean;
+    size: number;
+    colorHex: string;
+    opacity?: number;
+    rotateDegCCW?: number;
+    centerX?: number;
+    centerY?: number;
+    leftX?: number;
+    rightX?: number;
+    bottomY?: number;
+  },
+): Promise<boolean> {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const { r, g, b } = hexToRgb01(opts.colorHex || '#0f172a');
+  const rotDeg = opts.rotateDegCCW ?? 0;
+  const rad = (rotDeg * Math.PI) / 180;
+  const opacity = opts.opacity ?? 1;
+
+  if (hasNonWinAnsiText(trimmed)) {
+    const rendered = renderUnicodeTextToPng(trimmed, opts.size, {
+      fontFamily: opts.fontFamily,
+      bold: opts.bold,
+      italic: opts.italic,
+      colorHex: opts.colorHex || '#0f172a',
+    });
+    if (rendered) {
+      const embedded = await pdfDoc.embedPng(dataUrlToUint8Array(rendered.dataUrl));
+      const { widthPt: w, heightPt: h } = rendered;
+      if (opts.centerX !== undefined && opts.centerY !== undefined) {
+        const origin = centerRotatedOrigin(opts.centerX, opts.centerY, w, h, rad);
+        page.drawImage(embedded, {
+          x: origin.x,
+          y: origin.y,
+          width: w,
+          height: h,
+          opacity,
+          rotate: degrees(rotDeg),
+        });
+      } else {
+        const x = opts.rightX !== undefined ? opts.rightX - w : (opts.leftX ?? 0);
+        const y = (opts.bottomY ?? 0) - opts.size * 0.3;
+        page.drawImage(embedded, {
+          x,
+          y,
+          width: w,
+          height: h,
+          opacity,
+          rotate: degrees(rotDeg),
+        });
+      }
+      return true;
+    }
+  }
+
+  const safeText = toPdfWinAnsiSafe(trimmed);
+  if (!safeText) return false;
+  const tw = opts.font.widthOfTextAtSize(safeText, opts.size);
+  const th = opts.size * 0.72;
+  if (opts.centerX !== undefined && opts.centerY !== undefined) {
+    const origin = centerRotatedOrigin(opts.centerX, opts.centerY, tw, th, rad);
+    page.drawText(safeText, {
+      x: origin.x,
+      y: origin.y,
+      size: opts.size,
+      font: opts.font,
+      color: rgb(r, g, b),
+      opacity,
+      rotate: degrees(rotDeg),
+    });
+  } else {
+    const x = opts.rightX !== undefined ? opts.rightX - tw : (opts.leftX ?? 0);
+    page.drawText(safeText, {
+      x,
+      y: opts.bottomY ?? 0,
+      size: opts.size,
+      font: opts.font,
+      color: rgb(r, g, b),
+      opacity,
+      rotate: degrees(rotDeg),
+    });
+  }
+  return true;
 }
 
 /** Trigger browser download for exported pages PDF. */
@@ -171,13 +315,12 @@ export async function downloadDocumentAsPdf(
   return bytes.byteLength;
 }
 
-/** Convert an array of image Files directly into a downloadable PDF. */
-export async function convertImageFilesToPdf(
+/** Convert an array of image Files into PDF bytes for ExportDialog preview/share/download. */
+export async function convertImageFilesToPdfBytes(
   files: File[],
   settings: PdfExportSettings,
-  outputName = 'images-to-pdf',
   onProgress?: (current: number, total: number) => void,
-): Promise<number> {
+): Promise<Uint8Array> {
   const tempPages: ScannedPage[] = [];
   for (const file of files) {
     const dataUrl = await fileToDataUrl(file);
@@ -191,7 +334,20 @@ export async function convertImageFilesToPdf(
       createdAt: Date.now(),
     });
   }
-  return downloadDocumentAsPdf(tempPages, settings, outputName, onProgress);
+  return exportPagesToPdfBytes(tempPages, settings, onProgress);
+}
+
+/** Convert an array of image Files directly into a downloadable PDF. */
+export async function convertImageFilesToPdf(
+  files: File[],
+  settings: PdfExportSettings,
+  outputName = 'images-to-pdf',
+  onProgress?: (current: number, total: number) => void,
+): Promise<number> {
+  const bytes = await convertImageFilesToPdfBytes(files, settings, onProgress);
+  const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
+  triggerDownload(blob, `${sanitizeFilename(outputName)}.pdf`);
+  return bytes.byteLength;
 }
 
 function fileToDataUrl(file: File): Promise<string> {
@@ -218,32 +374,52 @@ export async function renderPdfToImages(
   const scale = options.scale ?? 1.8;
 
   const loadingTask = pdfjsLib.getDocument({ data: pdfBytes.slice(0) });
-  const pdf = await loadingTask.promise;
+  let pdf: Awaited<typeof loadingTask.promise> | null = null;
   const results: Array<{ pageNumber: number; dataUrl: string; width: number; height: number }> = [];
 
-  for (let p = 1; p <= pdf.numPages; p++) {
-    options.onProgress?.(p, pdf.numPages);
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) continue;
+  try {
+    pdf = await loadingTask.promise;
+    for (let p = 1; p <= pdf.numPages; p++) {
+      options.onProgress?.(p, pdf.numPages);
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-    results.push({
-      pageNumber: p,
-      dataUrl: canvas.toDataURL(format, quality),
-      width: canvas.width,
-      height: canvas.height,
-    });
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+      results.push({
+        pageNumber: p,
+        dataUrl: canvas.toDataURL(format, quality),
+        width: canvas.width,
+        height: canvas.height,
+      });
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+
+    return results;
+  } finally {
+    await pdf?.cleanup().catch(() => {});
+    await loadingTask.destroy().catch(() => {});
   }
+}
 
-  return results;
+/** Build a ZIP Blob containing rendered page images for ExportDialog download/share. */
+export async function buildImagesZipBlob(
+  images: Array<{ pageNumber: number; dataUrl: string }>,
+  ext: 'png' | 'jpg',
+): Promise<Blob> {
+  const zip = new JSZip();
+  for (const img of images) {
+    zip.file(`page-${String(img.pageNumber).padStart(3, '0')}.${ext}`, dataUrlToUint8Array(img.dataUrl));
+  }
+  return zip.generateAsync({ type: 'blob' });
 }
 
 /** Download an array of image data URLs bundled as a ZIP archive. */
@@ -252,11 +428,7 @@ export async function downloadImagesAsZip(
   zipName: string,
   ext: 'png' | 'jpg',
 ): Promise<void> {
-  const zip = new JSZip();
-  for (const img of images) {
-    zip.file(`page-${String(img.pageNumber).padStart(3, '0')}.${ext}`, dataUrlToUint8Array(img.dataUrl));
-  }
-  const blob = await zip.generateAsync({ type: 'blob' });
+  const blob = await buildImagesZipBlob(images, ext);
   triggerDownload(blob, `${sanitizeFilename(zipName)}.zip`);
 }
 
@@ -267,47 +439,55 @@ export async function importPdfFileAsPages(
 ): Promise<ScannedPage[]> {
   const buf = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: buf.slice(0) });
-  const pdf = await loadingTask.promise;
+  let pdf: Awaited<typeof loadingTask.promise> | null = null;
   const pages: ScannedPage[] = [];
 
-  for (let p = 1; p <= pdf.numPages; p++) {
-    onProgress?.(p, pdf.numPages);
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 1.75 });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) continue;
+  try {
+    pdf = await loadingTask.promise;
+    for (let p = 1; p <= pdf.numPages; p++) {
+      onProgress?.(p, pdf.numPages);
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1.75 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
 
-    const originalDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-    const thumbnailDataUrl = makeThumbnailFromCanvas(canvas);
-    pages.push({
-      id: generateId('pdfp'),
-      originalDataUrl,
-      thumbnailDataUrl,
-      width: canvas.width,
-      height: canvas.height,
-      edits: {
-        ...DEFAULT_EDIT_STATE,
-        adjustments: { ...DEFAULT_EDIT_STATE.adjustments },
-        cropQuad: [
-          { x: 0, y: 0 },
-          { x: 1, y: 0 },
-          { x: 1, y: 1 },
-          { x: 0, y: 1 },
-        ],
-        annotations: [],
-      },
-      createdAt: Date.now() + p,
-    });
+      const originalDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      const thumbnailDataUrl = makeThumbnailFromCanvas(canvas);
+      pages.push({
+        id: generateId('pdfp'),
+        originalDataUrl,
+        thumbnailDataUrl,
+        width: canvas.width,
+        height: canvas.height,
+        edits: {
+          ...DEFAULT_EDIT_STATE,
+          adjustments: { ...DEFAULT_EDIT_STATE.adjustments },
+          cropQuad: [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+            { x: 1, y: 1 },
+            { x: 0, y: 1 },
+          ],
+          annotations: [],
+        },
+        createdAt: Date.now() + p,
+      });
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+
+    return pages;
+  } finally {
+    await pdf?.cleanup().catch(() => {});
+    await loadingTask.destroy().catch(() => {});
   }
-
-  return pages;
 }
 
 /** Inspect how many pages a PDF File has. */
@@ -345,8 +525,8 @@ export async function splitPdfByIndices(
   return out.save();
 }
 
-/** Extract every page of a PDF into its own PDF file packaged as a ZIP download. */
-export async function splitPdfEachPageToZip(file: File): Promise<void> {
+/** Extract every page of a PDF into its own PDF file packaged as a ZIP Blob. */
+export async function buildSplitPdfEachPageZipBlob(file: File): Promise<Blob> {
   const buf = await file.arrayBuffer();
   const src = await PDFDocument.load(buf);
   const zip = new JSZip();
@@ -361,7 +541,13 @@ export async function splitPdfEachPageToZip(file: File): Promise<void> {
     zip.file(`${baseName}-page-${String(i + 1).padStart(3, '0')}.pdf`, bytes);
   }
 
-  const blob = await zip.generateAsync({ type: 'blob' });
+  return zip.generateAsync({ type: 'blob' });
+}
+
+/** Extract every page of a PDF into its own PDF file packaged as a ZIP download. */
+export async function splitPdfEachPageToZip(file: File): Promise<void> {
+  const baseName = sanitizeFilename(file.name.replace(/\.pdf$/i, ''));
+  const blob = await buildSplitPdfEachPageZipBlob(file);
   triggerDownload(blob, `${baseName}-split-pages.zip`);
 }
 
@@ -424,33 +610,32 @@ export async function saveOrganizedPdf(
     const { width, height } = page.getSize();
 
     if (options.watermarkText?.trim()) {
-      const wm = toPdfWinAnsiSafe(options.watermarkText.trim());
-      if (wm) {
-        const size = Math.min(54, Math.max(24, width * 0.08));
-        const tw = bold.widthOfTextAtSize(wm, size);
-        page.drawText(wm, {
-          x: width / 2 - (tw / 2) * 0.72,
-          y: height / 2 - size * 0.75,
-          size,
-          font: bold,
-          color: rgb(0.35, 0.4, 0.48),
-          opacity: 0.16,
-          rotate: degrees(35),
-        });
-      }
+      const size = Math.min(54, Math.max(24, width * 0.08));
+      await drawTextWithUnicodeSupport(out, page, options.watermarkText.trim(), {
+        font: bold,
+        fontFamily: 'helvetica',
+        bold: true,
+        italic: false,
+        size,
+        colorHex: '#59667a',
+        opacity: 0.16,
+        rotateDegCCW: 35,
+        centerX: width / 2,
+        centerY: height / 2,
+      });
     }
 
     if (options.stampText?.trim()) {
-      const st = toPdfWinAnsiSafe(options.stampText.trim());
-      if (st) {
-        page.drawText(st, {
-          x: 28,
-          y: height - 28,
-          size: 11,
-          font: bold,
-          color: rgb(0.15, 0.25, 0.45),
-        });
-      }
+      await drawTextWithUnicodeSupport(out, page, options.stampText.trim(), {
+        font: bold,
+        fontFamily: 'helvetica',
+        bold: true,
+        italic: false,
+        size: 11,
+        colorHex: '#264073',
+        leftX: 28,
+        bottomY: height - 28,
+      });
     }
 
     if (options.addPageNumbers) {
@@ -485,7 +670,12 @@ export async function compressPdfFile(
   file: File,
   level: PdfCompression,
   onProgress?: (current: number, total: number) => void,
-): Promise<{ bytes: Uint8Array; originalBytes: number; compressedBytes: number }> {
+): Promise<{
+  bytes: Uint8Array;
+  originalBytes: number;
+  compressedBytes: number;
+  keptOriginal: boolean;
+}> {
   const buf = await file.arrayBuffer();
   const originalBytes = buf.byteLength;
   const preset = getCompressionPreset(level);
@@ -510,7 +700,15 @@ export async function compressPdfFile(
   }
 
   const bytes = await out.save();
-  return { bytes, originalBytes, compressedBytes: bytes.byteLength };
+  if (bytes.byteLength >= originalBytes) {
+    return {
+      bytes: new Uint8Array(buf),
+      originalBytes,
+      compressedBytes: originalBytes,
+      keptOriginal: true,
+    };
+  }
+  return { bytes, originalBytes, compressedBytes: bytes.byteLength, keptOriginal: false };
 }
 
 /** Compute bottom-left origin (x, y) in PDF pts so a rectangle stays centered at (cx, cy) when rotated by CCW rad. */
@@ -678,32 +876,26 @@ export async function applyPdfSignOverlays(
       const wmOpacity = Math.max(0.02, Math.min(1, wm.opacity ?? 0.22));
 
       if (wm.kind === 'text' && wm.text.trim()) {
-        const safeWm = toPdfWinAnsiSafe(wm.text.trim());
-        if (safeWm) {
-          const wmFont = await pdfDoc.embedFont(
-            pickStandardFontName(wm.fontFamily, wm.bold, wm.italic),
-          );
-          const wmColor = hexToRgb01(wm.color || '#334155');
-          for (const pNum of targetPages) {
-            const page = pages[pNum - 1];
-            if (!page) continue;
-            const { width: pw, height: ph } = page.getSize();
-            const size = Math.max(8, (wm.fontSize || 44) * (ph / 792) * wmScale);
-            const tw = wmFont.widthOfTextAtSize(safeWm, size);
-            const th = size * 0.72;
-            const cx = wm.x * pw;
-            const cy = ph - wm.y * ph;
-            const origin = centerRotatedOrigin(cx, cy, tw, th, wmRad);
-            page.drawText(safeWm, {
-              x: origin.x,
-              y: origin.y,
-              size,
-              font: wmFont,
-              color: rgb(wmColor.r, wmColor.g, wmColor.b),
-              opacity: wmOpacity,
-              rotate: degrees(wmRotDeg),
-            });
-          }
+        const wmFont = await pdfDoc.embedFont(
+          pickStandardFontName(wm.fontFamily, wm.bold, wm.italic),
+        );
+        for (const pNum of targetPages) {
+          const page = pages[pNum - 1];
+          if (!page) continue;
+          const { width: pw, height: ph } = page.getSize();
+          const size = Math.max(8, (wm.fontSize || 44) * (ph / 792) * wmScale);
+          await drawTextWithUnicodeSupport(pdfDoc, page, wm.text.trim(), {
+            font: wmFont,
+            fontFamily: wm.fontFamily,
+            bold: wm.bold,
+            italic: wm.italic,
+            size,
+            colorHex: wm.color || '#334155',
+            opacity: wmOpacity,
+            rotateDegCCW: wmRotDeg,
+            centerX: wm.x * pw,
+            centerY: ph - wm.y * ph,
+          });
         }
       } else if (wm.kind === 'image' && wm.imageDataUrl) {
         const embeddedWm = await ensurePdfImageEmbed(pdfDoc, wm.imageDataUrl);
@@ -817,21 +1009,19 @@ export async function applyPdfSignOverlays(
         opacity: item.opacity ?? 1,
       });
     } else if (item.text?.trim()) {
-      const safeText = toPdfWinAnsiSafe(item.text.trim());
-      if (safeText) {
-        const fontSize = Math.max(9, Math.min(48, (item.fontSize ?? 0.024) * ph));
-        const tw = font.widthOfTextAtSize(safeText, fontSize);
-        const origin = centerRotatedOrigin(cx, cy, tw, fontSize * 0.75, rad);
-        page.drawText(safeText, {
-          x: origin.x,
-          y: origin.y,
-          size: fontSize,
-          font,
-          color: rgb(r, g, b),
-          opacity: item.opacity ?? 1,
-          rotate: degrees(rotDeg),
-        });
-      }
+      const fontSize = Math.max(9, Math.min(48, (item.fontSize ?? 0.024) * ph));
+      await drawTextWithUnicodeSupport(pdfDoc, page, item.text.trim(), {
+        font,
+        fontFamily: 'helvetica',
+        bold: true,
+        italic: false,
+        size: fontSize,
+        colorHex: item.color || '#0f172a',
+        opacity: item.opacity ?? 1,
+        rotateDegCCW: rotDeg,
+        centerX: cx,
+        centerY: cy,
+      });
     }
   }
 
@@ -841,7 +1031,6 @@ export async function applyPdfSignOverlays(
     const isBold = pn.fontStyle === 'bold';
     const isItalic = pn.fontStyle === 'italic';
     const pnFont = await pdfDoc.embedFont(pickStandardFontName('helvetica', isBold, isItalic));
-    const pnColor = hexToRgb01(pn.color || '#334155');
     const sizeBase = Math.max(7, Math.min(32, pn.fontSize || 10));
     const marginX = Math.max(0, pn.marginX ?? 36);
     const marginY = Math.max(4, pn.marginY ?? 22);
@@ -849,24 +1038,29 @@ export async function applyPdfSignOverlays(
     for (let i = 0; i < totalPages; i++) {
       const label = resolvePageNumberLabel(i + 1, totalPages, pn);
       if (!label) continue;
-      const safeLabel = toPdfWinAnsiSafe(label);
-      if (!safeLabel) continue;
       const page = pages[i];
       const { width: pw, height: ph } = page.getSize();
-      const lw = pnFont.widthOfTextAtSize(safeLabel, sizeBase);
-
-      let px = (pw - lw) / 2;
-      if (pn.align === 'left') px = marginX;
-      else if (pn.align === 'right') px = pw - marginX - lw;
-
-      const py = pn.vPos === 'top' ? ph - marginY - sizeBase * 0.8 : marginY;
-      page.drawText(safeLabel, {
-        x: Math.max(4, Math.min(pw - lw - 4, px)),
-        y: Math.max(4, Math.min(ph - sizeBase - 4, py)),
-        size: sizeBase,
+      const py = Math.max(4, Math.min(ph - sizeBase - 4, pn.vPos === 'top' ? ph - marginY - sizeBase * 0.8 : marginY));
+      const drawOpts = {
         font: pnFont,
-        color: rgb(pnColor.r, pnColor.g, pnColor.b),
-      });
+        fontFamily: 'helvetica' as WatermarkFontFamily,
+        bold: isBold,
+        italic: isItalic,
+        size: sizeBase,
+        colorHex: pn.color || '#334155',
+        bottomY: py,
+      };
+      if (pn.align === 'left') {
+        await drawTextWithUnicodeSupport(pdfDoc, page, label, { ...drawOpts, leftX: Math.max(4, marginX) });
+      } else if (pn.align === 'right') {
+        await drawTextWithUnicodeSupport(pdfDoc, page, label, { ...drawOpts, rightX: Math.min(pw - 4, pw - marginX) });
+      } else {
+        await drawTextWithUnicodeSupport(pdfDoc, page, label, {
+          ...drawOpts,
+          centerX: pw / 2,
+          centerY: py + sizeBase * 0.36,
+        });
+      }
     }
   }
 
@@ -887,32 +1081,38 @@ export async function unlockPasswordPdfFile(
     data: buf.slice(0),
     password,
   });
-  const pdf = await loadingTask.promise;
+  let pdf: Awaited<typeof loadingTask.promise> | null = null;
   const out = await PDFDocument.create();
   out.setCreator('Ching Jang Scanner');
 
   const scale = 1.65;
-  for (let p = 1; p <= pdf.numPages; p++) {
-    onProgress?.(p, pdf.numPages);
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) continue;
+  try {
+    pdf = await loadingTask.promise;
+    for (let p = 1; p <= pdf.numPages; p++) {
+      onProgress?.(p, pdf.numPages);
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
 
-    const jpg = await out.embedJpg(dataUrlToUint8Array(canvas.toDataURL('image/jpeg', 0.9)));
-    const ptW = canvas.width / scale;
-    const ptH = canvas.height / scale;
-    const outPage = out.addPage([ptW, ptH]);
-    outPage.drawImage(jpg, { x: 0, y: 0, width: ptW, height: ptH });
+      const jpg = await out.embedJpg(dataUrlToUint8Array(canvas.toDataURL('image/jpeg', 0.9)));
+      const ptW = canvas.width / scale;
+      const ptH = canvas.height / scale;
+      const outPage = out.addPage([ptW, ptH]);
+      outPage.drawImage(jpg, { x: 0, y: 0, width: ptW, height: ptH });
+    }
+
+    return out.save();
+  } finally {
+    await pdf?.cleanup().catch(() => {});
+    await loadingTask.destroy().catch(() => {});
   }
-
-  return out.save();
 }
 

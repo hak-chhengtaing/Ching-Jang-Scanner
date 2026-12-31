@@ -106,6 +106,28 @@ export function formatExtensionFromMime(mime: ImageOutputFormat): string {
   }
 }
 
+/** Resolve the actual output MIME and matching file extension when canvas falls back (e.g. AVIF -> PNG). */
+export function resolveConvertedMimeAndExt(
+  requestedFormat: ImageOutputFormat,
+  actualBlobType: string,
+): { mime: string; ext: string; fellBack: boolean } {
+  const normalized = actualBlobType.trim().toLowerCase();
+  const known: Record<string, ImageOutputFormat> = {
+    'image/png': 'image/png',
+    'image/jpeg': 'image/jpeg',
+    'image/jpg': 'image/jpeg',
+    'image/webp': 'image/webp',
+    'image/bmp': 'image/bmp',
+    'image/avif': 'image/avif',
+  };
+  const resolved = known[normalized] ?? requestedFormat;
+  return {
+    mime: resolved,
+    ext: formatExtensionFromMime(resolved),
+    fellBack: resolved !== requestedFormat,
+  };
+}
+
 function parseHexColorRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return [255, 255, 255];
@@ -173,57 +195,63 @@ export async function convertImageFile(
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('Canvas unavailable');
-
-    const opaqueFormat = opts.format === 'image/jpeg' || opts.format === 'image/bmp';
-    if (opaqueFormat) {
-      ctx.fillStyle = opts.backgroundColor || '#ffffff';
-      ctx.fillRect(0, 0, targetW, targetH);
-    } else {
-      ctx.clearRect(0, 0, targetW, targetH);
-    }
-
-    ctx.save();
-    ctx.translate(targetW / 2, targetH / 2);
-    ctx.rotate((rot * Math.PI) / 180);
-    if (opts.flipH || opts.flipV) {
-      ctx.scale(opts.flipH ? -1 : 1, opts.flipV ? -1 : 1);
-    }
-    const drawW = swap ? targetH : targetW;
-    const drawH = swap ? targetW : targetH;
-    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-    ctx.restore();
-
     let blob: Blob;
-    if (opts.format === 'image/bmp') {
-      const imgData = ctx.getImageData(0, 0, targetW, targetH);
-      const bmpBytes = encodeRgbaToBmpBytes(
-        imgData.data,
-        targetW,
-        targetH,
-        parseHexColorRgb(opts.backgroundColor || '#ffffff'),
-      );
-      blob = new Blob([bmpBytes as BlobPart], { type: 'image/bmp' });
-    } else {
-      blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('Format conversion failed'))),
-          opts.format,
-          opts.format === 'image/png' ? undefined : Math.min(1, Math.max(0.1, opts.quality)),
+    try {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Canvas unavailable');
+
+      const opaqueFormat = opts.format === 'image/jpeg' || opts.format === 'image/bmp';
+      if (opaqueFormat) {
+        ctx.fillStyle = opts.backgroundColor || '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+      } else {
+        ctx.clearRect(0, 0, targetW, targetH);
+      }
+
+      ctx.save();
+      ctx.translate(targetW / 2, targetH / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      if (opts.flipH || opts.flipV) {
+        ctx.scale(opts.flipH ? -1 : 1, opts.flipV ? -1 : 1);
+      }
+      const drawW = swap ? targetH : targetW;
+      const drawH = swap ? targetW : targetH;
+      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+
+      if (opts.format === 'image/bmp') {
+        const imgData = ctx.getImageData(0, 0, targetW, targetH);
+        const bmpBytes = encodeRgbaToBmpBytes(
+          imgData.data,
+          targetW,
+          targetH,
+          parseHexColorRgb(opts.backgroundColor || '#ffffff'),
         );
-      });
+        blob = new Blob([bmpBytes as BlobPart], { type: 'image/bmp' });
+      } else {
+        blob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error('Format conversion failed'))),
+            opts.format,
+            opts.format === 'image/png' ? undefined : Math.min(1, Math.max(0.1, opts.quality)),
+          );
+        });
+      }
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     const previewUrl = URL.createObjectURL(blob);
+    const { mime, ext } = resolveConvertedMimeAndExt(opts.format, blob.type || '');
     return {
       blob,
       previewUrl,
       width: targetW,
       height: targetH,
       bytes: blob.size,
-      ext: formatExtensionFromMime(opts.format),
-      mime: blob.type || opts.format,
+      ext,
+      mime,
     };
   } finally {
     URL.revokeObjectURL(objUrl);

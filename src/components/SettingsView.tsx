@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   Globe,
   HardDrive,
@@ -8,20 +9,26 @@ import {
   Moon,
   Sun,
   Trash2,
-  Upload,
 } from 'lucide-react';
-import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation, type TranslationDict } from '../i18n/translations';
 import type { AppLanguage, ThemeMode } from '../types/scanner';
-import { triggerDownload } from '../utils/canvasEngine';
+import { downloadBlobFile } from '../utils/exportEngine';
 import { formatBytes } from '../utils/pdfUtils';
 import {
   buildBackupJson,
+  type RestoreBackupResult,
   type StorageStats,
 } from '../utils/storage';
+import {
+  JSON_ACCEPT,
+  MAX_BACKUP_FILE_BYTES,
+  validateJsonBackupFile,
+} from '../utils/uploadValidation';
 import { BrandLogo } from './BrandLogo';
 import { ConfirmDialog } from './ConfirmDialog';
+import { type DropzoneFileItem, FileDropzone } from './common/FileDropzone';
 
-const MAX_BACKUP_BYTES = 64 * 1024 * 1024;
+const MAX_BACKUP_MB = Math.round(MAX_BACKUP_FILE_BYTES / (1024 * 1024));
 
 interface SettingsViewProps {
   t: TranslationDict;
@@ -30,7 +37,7 @@ interface SettingsViewProps {
   theme: ThemeMode;
   onChangeTheme: (theme: ThemeMode) => void;
   storageStats: StorageStats;
-  onImportBackupJson: (jsonText: string) => Promise<void>;
+  onImportBackupJson: (jsonText: string) => Promise<RestoreBackupResult>;
   onClearAllData: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', msg: string) => void;
 }
@@ -47,38 +54,88 @@ export function SettingsView({
   onNotify,
 }: SettingsViewProps) {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-  const backupInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [lastBackupFile, setLastBackupFile] = useState<DropzoneFileItem | null>(null);
 
   const handleExportBackup = async () => {
     try {
       const json = await buildBackupJson();
       const blob = new Blob([json], { type: 'application/json' });
       const dateStr = new Date().toISOString().slice(0, 10);
-      triggerDownload(blob, `ching-jang-scanner-backup-${dateStr}.json`);
+      downloadBlobFile(blob, `ching-jang-scanner-backup-${dateStr}.json`);
       onNotify('success', t.settings.backupExported);
     } catch {
       onNotify('error', t.common.error);
     }
   };
 
-  const handleImportFile = async (file: File) => {
-    if (file.size > MAX_BACKUP_BYTES) {
-      onNotify('error', t.settings.backupError);
-      return;
-    }
+  const handleImportFiles = async (files: File[]) => {
+    const file = files[0];
+    if (!file) return;
+    setImportError(null);
+    setImportSuccess(null);
+    setImporting(true);
     try {
+      const check = await validateJsonBackupFile(file, MAX_BACKUP_FILE_BYTES);
+      if (!check.ok) {
+        const msg =
+          check.reason === 'invalid-signature'
+            ? t.validation.invalidBackupSignature
+            : t.settings.backupError;
+        setImportError(msg);
+        onNotify('error', msg);
+        return;
+      }
+
+      if (storageStats.warningLevel === 'warning' || storageStats.warningLevel === 'critical') {
+        const pct = Math.round(storageStats.usagePct ?? 0);
+        onNotify(
+          'warning',
+          formatTranslation(t.validation.batchStorageWarning, { pct }),
+        );
+      }
+
       const text = await file.text();
-      await onImportBackupJson(text);
-      onNotify('success', t.settings.backupImported);
+      const result = await onImportBackupJson(text);
+      setLastBackupFile({
+        id: `${file.name}-${Date.now()}`,
+        name: file.name,
+        size: file.size,
+        type: 'application/json',
+      });
+      if (result.skipped > 0) {
+        const msg = formatTranslation(t.settings.backupSkippedNotice, {
+          skipped: result.skipped,
+        });
+        setImportSuccess(msg);
+        onNotify('warning', msg);
+      } else {
+        setImportSuccess(t.settings.backupImported);
+        onNotify('success', t.settings.backupImported);
+      }
     } catch {
+      setImportError(t.settings.backupError);
       onNotify('error', t.settings.backupError);
+    } finally {
+      setImporting(false);
     }
   };
 
   const usagePct =
-    storageStats.quotaBytes && storageStats.quotaBytes > 0
-      ? Math.min(100, ((storageStats.usageBytes ?? storageStats.dbBytes) / storageStats.quotaBytes) * 100)
-      : 0;
+    storageStats.usagePct !== null
+      ? storageStats.usagePct
+      : storageStats.quotaBytes && storageStats.quotaBytes > 0
+        ? Math.min(100, ((storageStats.usageBytes ?? storageStats.dbBytes) / storageStats.quotaBytes) * 100)
+        : null;
+
+  const barColorClass =
+    storageStats.warningLevel === 'critical'
+      ? 'bg-red-600'
+      : storageStats.warningLevel === 'warning'
+        ? 'bg-amber-500'
+        : 'bg-blue-600';
 
   return (
     <div className="flex-1 overflow-y-auto cj-scroll">
@@ -114,7 +171,7 @@ export function SettingsView({
                   key={lng}
                   type="button"
                   onClick={() => onChangeLanguage(lng)}
-                  className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`min-h-10 px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     language === lng
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -147,7 +204,7 @@ export function SettingsView({
                   key={id}
                   type="button"
                   onClick={() => onChangeTheme(id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`inline-flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     theme === id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -173,80 +230,131 @@ export function SettingsView({
             {t.settings.storageDesc}
           </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
+          {(storageStats.warningLevel === 'warning' || storageStats.warningLevel === 'critical') && (
+            <div
+              role="alert"
+              className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+                storageStats.warningLevel === 'critical'
+                  ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                  : 'border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  {storageStats.warningLevel === 'critical'
+                    ? t.storageMonitor.criticalTitle
+                    : t.storageMonitor.warningTitle}
+                </p>
+                <p className="leading-relaxed">
+                  {formatTranslation(
+                    storageStats.warningLevel === 'critical'
+                      ? t.storageMonitor.criticalBody
+                      : t.storageMonitor.warningBody,
+                    { pct: Math.round(usagePct ?? 0) },
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 pt-2">
             <div>
               <span className="block text-xs text-slate-500">{t.settings.dbSize}</span>
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white">
+              <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
                 {formatBytes(storageStats.dbBytes)}
               </span>
             </div>
             <div>
               <span className="block text-xs text-slate-500">{t.settings.browserQuota}</span>
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white">
+              <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
                 {storageStats.quotaBytes ? formatBytes(storageStats.quotaBytes) : '—'}
               </span>
             </div>
             <div>
+              <span className="block text-xs text-slate-500">{t.storageMonitor.usagePct}</span>
+              <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
+                {usagePct !== null ? `${usagePct.toFixed(1)}%` : '—'}
+              </span>
+            </div>
+            <div>
+              <span className="block text-xs text-slate-500">{t.storageMonitor.remaining}</span>
+              <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
+                {storageStats.remainingBytes !== null ? formatBytes(storageStats.remainingBytes) : '—'}
+              </span>
+            </div>
+            <div>
               <span className="block text-xs text-slate-500">{t.settings.docsStored}</span>
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white">
+              <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
                 {storageStats.docCount}
               </span>
             </div>
             <div>
               <span className="block text-xs text-slate-500">{t.settings.pagesStored}</span>
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white">
+              <span className="font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
                 {storageStats.pageCount}
               </span>
             </div>
           </div>
 
-          {storageStats.quotaBytes && (
+          {usagePct !== null ? (
             <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
               <div
-                className="h-full bg-blue-600 rounded-full"
+                className={`h-full rounded-full transition-all ${barColorClass}`}
                 style={{ width: `${Math.max(1, usagePct)}%` }}
               />
             </div>
+          ) : (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {t.storageMonitor.unsupportedNote}
+            </p>
           )}
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            {t.storageMonitor.limitNote}
+          </p>
         </section>
 
         {/* Backup & Restore */}
         <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            {t.settings.backupTitle}
-          </h2>
-          <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {t.settings.backupDesc}
-          </p>
-          <input
-            ref={backupInputRef}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleImportFile(f);
-              e.target.value = '';
-            }}
-          />
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {t.settings.backupTitle}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {t.settings.backupDesc}
+              </p>
+            </div>
             <button
               type="button"
-              onClick={handleExportBackup}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white transition-colors"
+              onClick={() => void handleExportBackup()}
+              className="inline-flex min-h-11 items-center gap-2 px-4 text-sm font-medium rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>{t.settings.exportBackup}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => backupInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <Upload className="w-4 h-4" />
-              <span>{t.settings.importBackup}</span>
-            </button>
           </div>
+
+          <FileDropzone
+            t={t}
+            accept={JSON_ACCEPT}
+            multiple={false}
+            variant="compact"
+            loading={importing}
+            error={importError}
+            success={importSuccess}
+            maxSizeMb={MAX_BACKUP_MB}
+            title={t.settings.importBackup}
+            subtitle={JSON_ACCEPT}
+            buttonLabel={t.settings.importBackup}
+            files={lastBackupFile ? [lastBackupFile] : []}
+            onFilesSelected={(f) => void handleImportFiles(f)}
+            onRemoveFile={() => {
+              setLastBackupFile(null);
+              setImportSuccess(null);
+            }}
+            onDismissError={() => setImportError(null)}
+          />
         </section>
 
         {/* Brand Identity & Logo */}
@@ -314,7 +422,7 @@ export function SettingsView({
           <button
             type="button"
             onClick={() => setConfirmClearOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+            className="inline-flex min-h-11 items-center gap-2 px-4 text-sm font-medium rounded-xl border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
           >
             <Trash2 className="w-4 h-4" />
             <span>{t.settings.clearAllBtn}</span>

@@ -111,24 +111,65 @@ export function planScanExport(
   };
 }
 
-/** Render a scan with all edits at the requested resolution and encode it locally. */
+/** Render a scan with all edits (or untouched original) at the requested resolution and encode it locally. */
 export async function renderScanToBlob(
   item: Pick<ReviewScanItem, 'originalDataUrl' | 'originalWidth' | 'originalHeight'>,
   edits: PageEditState,
   settings: ReviewExportSettings,
-  options: { includeAnnotations?: boolean } = {},
+  options: {
+    includeAnnotations?: boolean;
+    sourceMode?: 'edited' | 'original';
+    jpegBackgroundColor?: string;
+  } = {},
 ): Promise<ExportedScan> {
   if (!isExportFormatSupported(settings.format)) {
     throw new Error('format-unsupported');
   }
-  const plan = planScanExport(item, edits, settings.resolution);
+  const sourceMode = options.sourceMode ?? 'edited';
+  const isOpaqueTarget = settings.format === 'image/jpeg';
+  const effectiveEdits: PageEditState =
+    sourceMode === 'original'
+      ? {
+          ...edits,
+          filter: 'original',
+          adjustments: {
+            brightness: 0,
+            contrast: 0,
+            saturation: 0,
+            sharpness: 0,
+            exposure: 0,
+            highlights: 0,
+            shadows: 0,
+            gamma: 1,
+            temperature: 0,
+            blackPoint: 0,
+            whitePoint: 100,
+            backgroundWhiteness: 0,
+            noiseReduction: 0,
+            blur: 0,
+          },
+          clean: undefined,
+          cropApplied: false,
+          rotation: 0,
+          straighten: 0,
+          flipH: false,
+          flipV: false,
+          annotations: [],
+          backgroundColor: isOpaqueTarget ? options.jpegBackgroundColor || '#ffffff' : 'transparent',
+        }
+      : {
+          ...edits,
+          backgroundColor: isOpaqueTarget ? options.jpegBackgroundColor || '#ffffff' : 'transparent',
+        };
+
+  const plan = planScanExport(item, effectiveEdits, settings.resolution);
   const canvas = await renderEditedPageToCanvas(
     item.originalDataUrl,
-    { ...edits, backgroundColor: '#ffffff' },
+    effectiveEdits,
     {
       maxEdge: plan.sourceMaxEdge,
-      includeAnnotations: options.includeAnnotations ?? true,
-      applyCrop: edits.cropApplied,
+      includeAnnotations: sourceMode === 'original' ? false : options.includeAnnotations ?? true,
+      applyCrop: sourceMode === 'original' ? false : effectiveEdits.cropApplied,
     },
   );
 
@@ -162,9 +203,21 @@ export async function renderScanToBlob(
   };
 }
 
-export function buildScanFilename(index: number, ext: string, baseName?: string): string {
+export function buildScanFilename(
+  index: number,
+  ext: string,
+  baseName?: string,
+  options?: { includePageNumber?: boolean; customFileName?: string },
+): string {
+  if (options?.customFileName && options.customFileName.trim()) {
+    const safe = sanitizeFilename(options.customFileName.replace(/\.[a-z0-9]+$/i, ''), 'ching-jang-scan');
+    return `${safe}.${ext}`;
+  }
   if (baseName && baseName.trim()) {
     const safe = sanitizeFilename(baseName, 'ching-jang-scan');
+    if (options?.includePageNumber === false) {
+      return `${safe}.${ext}`;
+    }
     return `${safe}-page-${index + 1}.${ext}`;
   }
   return `ching-jang-scan-${String(index + 1).padStart(2, '0')}.${ext}`;
@@ -180,12 +233,24 @@ export async function downloadScanImage(
   edits: PageEditState,
   settings: ReviewExportSettings,
   index: number,
-  options: { fileNameBase?: string; includeAnnotations?: boolean } = {},
+  options: {
+    fileNameBase?: string;
+    customFileName?: string;
+    includePageNumber?: boolean;
+    includeAnnotations?: boolean;
+    sourceMode?: 'edited' | 'original';
+    jpegBackgroundColor?: string;
+  } = {},
 ): Promise<ScanDownloadResult> {
   const out = await renderScanToBlob(item, edits, settings, {
     includeAnnotations: options.includeAnnotations,
+    sourceMode: options.sourceMode,
+    jpegBackgroundColor: options.jpegBackgroundColor,
   });
-  const fileName = buildScanFilename(index, out.ext, options.fileNameBase);
+  const fileName = buildScanFilename(index, out.ext, options.fileNameBase, {
+    customFileName: options.customFileName,
+    includePageNumber: options.includePageNumber,
+  });
   triggerDownload(out.blob, fileName);
   return { ...out, fileName };
 }
@@ -214,13 +279,25 @@ export async function shareScanImage(
   edits: PageEditState,
   settings: ReviewExportSettings,
   index: number,
-  options: { fileNameBase?: string; includeAnnotations?: boolean } = {},
+  options: {
+    fileNameBase?: string;
+    customFileName?: string;
+    includePageNumber?: boolean;
+    includeAnnotations?: boolean;
+    sourceMode?: 'edited' | 'original';
+    jpegBackgroundColor?: string;
+  } = {},
 ): Promise<'shared' | 'unsupported' | 'cancelled'> {
   if (!canShareImageFiles()) return 'unsupported';
   const out = await renderScanToBlob(item, edits, settings, {
     includeAnnotations: options.includeAnnotations,
+    sourceMode: options.sourceMode,
+    jpegBackgroundColor: options.jpegBackgroundColor,
   });
-  const fileName = buildScanFilename(index, out.ext, options.fileNameBase);
+  const fileName = buildScanFilename(index, out.ext, options.fileNameBase, {
+    customFileName: options.customFileName,
+    includePageNumber: options.includePageNumber,
+  });
   const file = new File([out.blob], fileName, { type: out.mime });
   if (!navigator.canShare({ files: [file] })) return 'unsupported';
   try {
