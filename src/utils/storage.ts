@@ -338,17 +338,43 @@ export async function deleteSignature(id: string): Promise<void> {
   await db.signatures.delete(id);
 }
 
+export function computeSignatureSizeBytes(sig: Pick<SavedSignature, 'dataUrl' | 'originalDataUrl'>): number {
+  return estimateDataUrlBytes(sig.dataUrl ?? '') + estimateDataUrlBytes(sig.originalDataUrl ?? '');
+}
+
+export type StorageWarningLevel = 'ok' | 'warning' | 'critical' | 'unknown';
+
 export interface StorageStats {
   dbBytes: number;
   quotaBytes: number | null;
   usageBytes: number | null;
+  remainingBytes: number | null;
+  usagePct: number | null;
+  warningLevel: StorageWarningLevel;
   docCount: number;
   pageCount: number;
 }
 
+export function computeStorageWarning(
+  usedBytes: number,
+  quotaBytes: number | null,
+): { remainingBytes: number | null; usagePct: number | null; warningLevel: StorageWarningLevel } {
+  if (!quotaBytes || quotaBytes <= 0) {
+    return { remainingBytes: null, usagePct: null, warningLevel: 'unknown' };
+  }
+  const safeUsed = Math.max(0, usedBytes);
+  const usagePct = Math.min(100, (safeUsed / quotaBytes) * 100);
+  const remainingBytes = Math.max(0, quotaBytes - safeUsed);
+  const warningLevel: StorageWarningLevel =
+    usagePct >= 90 ? 'critical' : usagePct >= 75 ? 'warning' : 'ok';
+  return { remainingBytes, usagePct, warningLevel };
+}
+
 export async function getStorageStats(): Promise<StorageStats> {
-  const docs = await getAllDocuments();
-  const dbBytes = docs.reduce((s, d) => s + d.sizeBytes, 0);
+  const [docs, sigs] = await Promise.all([getAllDocuments(), getAllSignatures()]);
+  const docBytes = docs.reduce((s, d) => s + d.sizeBytes, 0);
+  const sigBytes = sigs.reduce((s, sig) => s + computeSignatureSizeBytes(sig), 0);
+  const dbBytes = docBytes + sigBytes;
   const pageCount = docs.reduce((s, d) => s + d.pages.length, 0);
 
   let quotaBytes: number | null = null;
@@ -363,13 +389,34 @@ export async function getStorageStats(): Promise<StorageStats> {
     // Ignore estimate failure
   }
 
+  const effectiveUsed = usageBytes ?? dbBytes;
+  const { remainingBytes, usagePct, warningLevel } = computeStorageWarning(
+    effectiveUsed,
+    quotaBytes,
+  );
+
   return {
     dbBytes,
     quotaBytes,
     usageBytes,
+    remainingBytes,
+    usagePct,
+    warningLevel,
     docCount: docs.length,
     pageCount,
   };
+}
+
+/** Ask the browser to persist IndexedDB data when supported (best-effort, never throws). */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
+      return false;
+    }
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
 }
 
 export interface BackupPayload {
@@ -407,7 +454,13 @@ export async function buildBackupJson(): Promise<string> {
   return JSON.stringify(payload);
 }
 
-export async function restoreBackupJson(jsonText: string): Promise<RestoreBackupResult> {
+/** Validate and normalize parsed backup JSON without touching IndexedDB (pure, testable). */
+export function parseAndValidateBackupJson(jsonText: string): {
+  documents: ScanDocument[];
+  folders: DocumentFolder[];
+  signatures: SavedSignature[];
+  skipped: number;
+} {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText);
@@ -425,6 +478,10 @@ export async function restoreBackupJson(jsonText: string): Promise<RestoreBackup
     throw new Error('Invalid backup structure');
   }
 
+  if (root.version !== undefined && root.version !== 1) {
+    throw new Error('Unsupported backup version');
+  }
+
   const rawDocs = root.documents;
   const rawFolders = root.folders;
   const rawSigs = Array.isArray(root.signatures) ? root.signatures : [];
@@ -440,6 +497,12 @@ export async function restoreBackupJson(jsonText: string): Promise<RestoreBackup
   if (documents.length === 0 && folders.length === 0 && signatures.length === 0 && skipped > 0) {
     throw new Error('No valid records in backup');
   }
+
+  return { documents, folders, signatures, skipped };
+}
+
+export async function restoreBackupJson(jsonText: string): Promise<RestoreBackupResult> {
+  const { documents, folders, signatures, skipped } = parseAndValidateBackupJson(jsonText);
 
   await db.transaction('rw', db.documents, db.folders, db.signatures, async () => {
     if (folders.length > 0) await db.folders.bulkPut(folders);

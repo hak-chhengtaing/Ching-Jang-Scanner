@@ -4,8 +4,11 @@ import {
   estimatePdfSizeBytes,
   formatBytes,
   getCompressionPreset,
+  hasNonWinAnsiText,
   parsePageRanges,
+  resolveEffectiveExportEdge,
   sanitizeFilename,
+  toPdfWinAnsiSafe,
 } from './pdfUtils';
 
 test('parsePageRanges parses valid ranges and deduplicates', () => {
@@ -34,4 +37,16 @@ test('formatBytes and sanitizeFilename format cleanly', () => {
   assert.equal(formatBytes(0), '0 B');
   assert.equal(formatBytes(1024), '1.0 KB');
   assert.equal(sanitizeFilename('Invoice: Q4/2026?'), 'Invoice- Q4-2026');
+});
+
+test('resolveEffectiveExportEdge enforces the smaller of DPI edge and preset ceiling', () => {
+  assert.equal(resolveEffectiveExportEdge(3200, 1800), 1800);
+  assert.equal(resolveEffectiveExportEdge(1200, 1800), 1200);
+  assert.equal(resolveEffectiveExportEdge(2600, 2600), 2600);
+});
+
+test('hasNonWinAnsiText detects Khmer Unicode while preserving WinAnsi check', () => {
+  assert.equal(hasNonWinAnsiText('Approved 2026'), false);
+  assert.equal(hasNonWinAnsiText('សម្ងាត់ — 2026'), true);
+  assert.equal(toPdfWinAnsiSafe('សម្ងាត់ Draft 2026'), 'Draft 2026');
 });

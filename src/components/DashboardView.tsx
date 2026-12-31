@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Check,
@@ -30,6 +30,13 @@ import type {
 import { formatBytes } from '../utils/pdfUtils';
 import { BrandLogo } from './BrandLogo';
 import { ConfirmDialog } from './ConfirmDialog';
+import { FileDropzone } from './common/FileDropzone';
+import {
+  MAX_IMAGE_FILE_MB,
+  MAX_PDF_FILE_MB,
+  PDF_ACCEPT,
+  SCAN_IMAGE_ACCEPT,
+} from '../utils/uploadValidation';
 
 interface DashboardViewProps {
   t: TranslationDict;
@@ -93,8 +100,16 @@ export function DashboardView({
   const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<ScanDocument | null>(null);
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<DocumentFolder | null>(null);
 
-  const imageInputRef = useRef<HTMLInputElement>(null);
-  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const [uploadModal, setUploadModal] = useState<'images' | 'pdf' | null>(null);
+
+  useEffect(() => {
+    if (!uploadModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUploadModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [uploadModal]);
 
   const filteredDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -229,30 +244,6 @@ export function DashboardView({
       onDrop={handleDrop}
       onClick={() => setActiveMenuDocId(null)}
     >
-      {/* Hidden file inputs */}
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        multiple
-        className="hidden"
-        onChange={(e) => {
-          const files = Array.from(e.target.files || []);
-          if (files.length > 0) onQuickUploadImages(files);
-          e.target.value = '';
-        }}
-      />
-      <input
-        ref={pdfInputRef}
-        type="file"
-        accept="application/pdf"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onQuickImportPdf(file);
-          e.target.value = '';
-        }}
-      />
 
       {isDragging && (
         <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-blue-500 bg-blue-50/90 dark:bg-blue-950/85 backdrop-blur-sm flex items-center justify-center pointer-events-none">
@@ -298,7 +289,7 @@ export function DashboardView({
             </button>
             <button
               type="button"
-              onClick={() => imageInputRef.current?.click()}
+              onClick={() => setUploadModal('images')}
               className="inline-flex min-h-11 items-center gap-2 px-3.5 text-sm font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Upload className="w-4 h-4 shrink-0" />
@@ -306,7 +297,7 @@ export function DashboardView({
             </button>
             <button
               type="button"
-              onClick={() => pdfInputRef.current?.click()}
+              onClick={() => setUploadModal('pdf')}
               className="inline-flex min-h-11 items-center gap-2 px-3.5 text-sm font-medium rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <FilePlus2 className="w-4 h-4 shrink-0" />
@@ -566,7 +557,7 @@ export function DashboardView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => imageInputRef.current?.click()}
+                  onClick={() => setUploadModal('images')}
                   className="inline-flex min-h-11 items-center gap-2 px-4 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Upload className="w-4 h-4" />
@@ -977,6 +968,64 @@ export function DashboardView({
           setConfirmDeleteFolder(null);
         }}
       />
+      {uploadModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={uploadModal === 'images' ? t.dashboard.uploadImages : t.dashboard.importPdf}
+          onClick={() => setUploadModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {uploadModal === 'images' ? t.dashboard.uploadImages : t.dashboard.importPdf}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setUploadModal(null)}
+                aria-label={t.common.close}
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {uploadModal === 'images' ? (
+              <FileDropzone
+                t={t}
+                accept={SCAN_IMAGE_ACCEPT}
+                multiple
+                maxSizeMb={MAX_IMAGE_FILE_MB}
+                title={t.dropzone.dropImages}
+                subtitle={t.dropzone.acceptedImages}
+                buttonLabel={t.dashboard.uploadImages}
+                onFilesSelected={(files) => {
+                  setUploadModal(null);
+                  onQuickUploadImages(files);
+                }}
+              />
+            ) : (
+              <FileDropzone
+                t={t}
+                accept={PDF_ACCEPT}
+                multiple={false}
+                maxSizeMb={MAX_PDF_FILE_MB}
+                title={t.dropzone.dropPdf}
+                subtitle={t.dropzone.acceptedPdf}
+                buttonLabel={t.dashboard.importPdf}
+                onFilesSelected={(files) => {
+                  const first = files[0];
+                  setUploadModal(null);
+                  if (first) onQuickImportPdf(first);
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

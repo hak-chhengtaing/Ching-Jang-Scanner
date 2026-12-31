@@ -41,6 +41,8 @@ import {
   mapQuadToObjectCover,
   type CameraGuidance,
 } from '../../utils/liveDetection';
+import { MAX_IMAGE_FILE_MB, SCAN_IMAGE_ACCEPT, validateImageFilesWithSignatures } from '../../utils/uploadValidation';
+import { FileDropzone } from '../common/FileDropzone';
 import { ReviewScanScreen, type ReviewShot } from '../review/ReviewScanScreen';
 import { CameraHelpSheet, CameraFiltersSheet, CameraOptionsSheet, CameraPagesSheet, ConfirmSheet } from './CameraSheets';
 
@@ -361,6 +363,29 @@ export function CameraScanner({
     onClose();
   };
 
+  // Close open sub-sheet or exit camera cleanly on Escape (desktop accessibility)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || review) return;
+      if (confirmClose) {
+        setConfirmClose(false);
+        return;
+      }
+      if (sheet) {
+        setSheet(null);
+        return;
+      }
+      if (pages.length > 0) {
+        setConfirmClose(true);
+        return;
+      }
+      stop();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmClose, onClose, pages.length, review, sheet, stop]);
+
   const confirmDiscard = () => {
     setConfirmClose(false);
     stop();
@@ -379,12 +404,24 @@ export function CameraScanner({
     onFinish(updatedPages);
   };
 
+  const handlePickedFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const validation = await validateImageFilesWithSignatures(files);
+    if (validation.heic.length > 0) {
+      onNotify('warning', t.validation.heicTitle);
+    }
+    if (validation.invalidSignature.length > 0) {
+      onNotify('error', t.validation.invalidImageSignature);
+    }
+    if (validation.accepted.length === 0) return;
+    stop();
+    onPickUpload(validation.accepted);
+  };
+
   const handleFilePicked = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (files.length === 0) return;
-    stop();
-    onPickUpload(files);
+    void handlePickedFiles(files);
   };
 
   const errorTitle =
@@ -518,7 +555,20 @@ export function CameraScanner({
                 <p className="mt-2 max-w-sm text-pretty text-sm leading-relaxed text-slate-300">
                   {errorBody}
                 </p>
-                <div className="mt-6 flex w-full max-w-xs flex-col gap-2.5 sm:flex-row sm:justify-center">
+                <div className="mt-5 w-full max-w-md text-left">
+                  <FileDropzone
+                    t={t}
+                    variant="compact"
+                    accept={SCAN_IMAGE_ACCEPT}
+                    multiple
+                    maxSizeMb={MAX_IMAGE_FILE_MB}
+                    title={t.dropzone.dropImages}
+                    subtitle={t.dropzone.acceptedImages}
+                    buttonLabel={t.scanner.uploadTab}
+                    onFilesSelected={(files) => void handlePickedFiles(files)}
+                  />
+                </div>
+                <div className="mt-4 flex w-full max-w-md flex-col gap-2.5 sm:flex-row sm:justify-center">
                   <button
                     type="button"
                     onClick={() => void start()}
@@ -533,10 +583,18 @@ export function CameraScanner({
                       stop();
                       onUploadTab();
                     }}
-                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/5 px-5 text-sm font-medium text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-5 text-sm font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
                   >
                     <Upload className="h-4 w-4" />
                     <span>{t.scanner.uploadTab}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={requestClose}
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/20 bg-slate-900/70 px-5 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+                  >
+                    <X className="h-4 w-4" />
+                    <span>{t.common.close}</span>
                   </button>
                 </div>
               </>
@@ -552,15 +610,16 @@ export function CameraScanner({
 
       {/* Top controls */}
       <div className="cj-cam-top pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-slate-950/90 via-slate-950/40 to-transparent px-3 pb-10 pt-[calc(env(safe-area-inset-top,0px)+6px)] sm:px-5">
-        <div className="pointer-events-auto mx-auto flex w-full max-w-lg items-center justify-between gap-3">
+        <div className="pointer-events-auto mx-auto flex w-full max-w-4xl items-center justify-between gap-3">
           <button
             type="button"
             onClick={requestClose}
             aria-label={t.common.close}
             title={t.common.close}
-            className="cj-cam-btn"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-white/20 bg-slate-950/65 px-3 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-slate-800/90"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4 shrink-0" />
+            <span className="hidden sm:inline">{t.common.close}</span>
           </button>
 
           <div

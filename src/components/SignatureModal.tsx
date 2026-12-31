@@ -4,6 +4,12 @@ import type { TranslationDict } from '../i18n/translations';
 import type { SavedSignature } from '../types/scanner';
 import { generateId, loadImage } from '../utils/canvasEngine';
 import { processSignatureDataUrl } from '../utils/signatureUtils';
+import {
+  MAX_IMAGE_FILE_MB,
+  SCAN_IMAGE_ACCEPT,
+  validateImageFilesWithSignatures,
+} from '../utils/uploadValidation';
+import { FileDropzone } from './common/FileDropzone';
 
 interface SignatureModalProps {
   open: boolean;
@@ -25,7 +31,6 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
   const [method, setMethod] = useState<SigMethod>('draw');
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const typeCanvasRef = useRef<HTMLCanvasElement>(null);
-  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
@@ -45,6 +50,7 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
   const [uploadTint, setUploadTint] = useState<string | null>(null); // null = keep original ink
   const [uploadOpacity, setUploadOpacity] = useState(1);
   const [processingUpload, setProcessingUpload] = useState(false);
+  const [heicWarning, setHeicWarning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Re-render typed signature preview canvas live
@@ -146,16 +152,23 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
     setError(null);
   };
 
-  const handleUploadFile = async (file: File) => {
-    const okType =
-      file.type === 'image/png' ||
-      file.type === 'image/jpeg' ||
-      file.type === 'image/webp' ||
-      /\.(png|jpe?g|webp)$/i.test(file.name);
-    if (!okType) {
+  const handleUploadFiles = async (files: File[]) => {
+    setError(null);
+    setHeicWarning(false);
+    const validation = await validateImageFilesWithSignatures(files.slice(0, 1));
+    if (validation.heic.length > 0) {
+      setHeicWarning(true);
+      return;
+    }
+    if (validation.invalidSignature.length > 0) {
+      setError(t.validation.invalidImageSignature);
+      return;
+    }
+    if (validation.unsupported.length > 0 || validation.tooLarge.length > 0 || validation.accepted.length === 0) {
       setError(t.dashboard.invalidFile);
       return;
     }
+    const file = validation.accepted[0];
     const url = URL.createObjectURL(file);
     try {
       const img = await loadImage(url);
@@ -169,6 +182,8 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       const rawPng = canvas.toDataURL('image/png');
+      canvas.width = 0;
+      canvas.height = 0;
       setOriginalUploadUrl(rawPng);
       setProcessedUploadUrl(rawPng);
       // JPG images usually have solid paper backgrounds, so auto-enable bg removal for JPG; keep toggleable for PNG/WebP
@@ -448,19 +463,6 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
         {/* UPLOAD METHOD (non-destructive recolor + background removal + transparency) */}
         {method === 'upload' && (
           <div className="mt-4 space-y-3">
-            <input
-              ref={uploadInputRef}
-              type="file"
-              accept="image/png,image/webp,image/jpeg"
-              aria-label={t.editor.annotate.sigMethodUpload}
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) handleUploadFile(f);
-                e.target.value = '';
-              }}
-            />
-
             {processedUploadUrl ? (
               <>
                 <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white cj-canvas-bg p-3 flex flex-col items-center gap-2">
@@ -471,24 +473,29 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
                       processingUpload ? 'opacity-60' : 'opacity-100'
                     }`}
                   />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => uploadInputRef.current?.click()}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      {t.editor.annotate.sigChangeImage}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={handleResetUpload}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      className="inline-flex min-h-10 items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>{t.editor.annotate.sigResetOriginal}</span>
                     </button>
                   </div>
                 </div>
+                <FileDropzone
+                  t={t}
+                  variant="inline"
+                  accept={SCAN_IMAGE_ACCEPT}
+                  multiple={false}
+                  heicWarning={heicWarning}
+                  maxSizeMb={MAX_IMAGE_FILE_MB}
+                  title={t.editor.annotate.sigChangeImage}
+                  buttonLabel={t.editor.annotate.sigChangeImage}
+                  ariaLabel={t.editor.annotate.sigMethodUpload}
+                  onFilesSelected={handleUploadFiles}
+                />
 
                 {/* Non-destructive cleanup controls */}
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
@@ -588,14 +595,18 @@ export function SignatureModal({ open, t, onClose, onSaveAndInsert }: SignatureM
                 </div>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => uploadInputRef.current?.click()}
-                className="w-full h-40 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center gap-2 text-slate-600 dark:text-slate-400 hover:border-blue-500 hover:bg-blue-50/40 dark:hover:bg-blue-950/20 transition-colors"
-              >
-                <Upload className="w-6 h-6" />
-                <span className="text-xs font-medium px-4 text-center">{t.editor.annotate.sigUploadHint}</span>
-              </button>
+              <FileDropzone
+                t={t}
+                variant="compact"
+                accept={SCAN_IMAGE_ACCEPT}
+                multiple={false}
+                heicWarning={heicWarning}
+                maxSizeMb={MAX_IMAGE_FILE_MB}
+                title={t.editor.annotate.sigUploadHint}
+                buttonLabel={t.editor.annotate.sigMethodUpload}
+                ariaLabel={t.editor.annotate.sigMethodUpload}
+                onFilesSelected={handleUploadFiles}
+              />
             )}
           </div>
         )}

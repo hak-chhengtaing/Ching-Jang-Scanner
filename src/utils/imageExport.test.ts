@@ -99,4 +99,15 @@ test('export helpers produce readable labels, extensions and names', () => {
     buildScanFilename(2, 'png', 'bad/name:with*chars'),
     'bad-name-with-chars-page-3.png',
   );
+  assert.equal(
+    buildScanFilename(0, 'png', undefined, {
+      customFileName: 'Khmer របាយការណ៍',
+      includePageNumber: false,
+    }),
+    'Khmer របាយការណ៍.png',
+  );
+  assert.equal(
+    buildScanFilename(1, 'jpg', 'receipt', { includePageNumber: true }),
+    'receipt-page-2.jpg',
+  );
 });

@@ -100,3 +100,18 @@ export function sanitizeFilename(name: string, fallback = 'ching-jang-document')
     .replace(/^-+|-+$/g, '');
   return cleaned || fallback;
 }
+
+/** Cap the rendered page edge by both the requested DPI edge and the compression preset ceiling. */
+export function resolveEffectiveExportEdge(maxEdge: number, presetMaxEdgePx: number): number {
+  return Math.min(maxEdge, presetMaxEdgePx);
+}
+
+/** Return true when text contains characters outside WinAnsi (e.g., Khmer Unicode). */
+export function hasNonWinAnsiText(input: string): boolean {
+  return /[^\x20-\x7E\xA0-\xFF]/.test(input);
+}
+
+/** Avoid pdf-lib WinAnsi encoding crash when user types non-Latin text without canvas fallback. */
+export function toPdfWinAnsiSafe(input: string): string {
+  return input.replace(/[^\x20-\x7E\xA0-\xFF]/g, '').trim();
+}

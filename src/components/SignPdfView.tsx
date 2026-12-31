@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import type { TranslationDict } from '../i18n/translations';
 import type { PdfSignItemType, PdfSignOverlayItem, SavedSignature } from '../types/scanner';
-import { generateId, triggerDownload } from '../utils/canvasEngine';
+import { generateId } from '../utils/canvasEngine';
 import {
   DEFAULT_PAGE_NUMBER_CONFIG,
   DEFAULT_WATERMARK_CONFIG,
@@ -41,6 +41,10 @@ import {
 import { applyPdfSignOverlays, renderPdfToImages } from '../utils/pdfEngine';
 import { sanitizeFilename } from '../utils/pdfUtils';
 import { processSignatureDataUrl } from '../utils/signatureUtils';
+import { MAX_PDF_FILE_MB, PDF_ACCEPT, validatePdfFiles } from '../utils/uploadValidation';
+import { formatTranslation } from '../i18n/translations';
+import { ExportDialog, type ExportDialogSource } from './common/ExportDialog';
+import { FileDropzone } from './common/FileDropzone';
 import { SignatureModal } from './SignatureModal';
 import { PageNumberPanel } from './sign/PageNumberPanel';
 import { WatermarkPanel } from './sign/WatermarkPanel';
@@ -79,7 +83,11 @@ export function SignPdfView({
   const [activePageNum, setActivePageNum] = useState(1);
   const [pageInput, setPageInput] = useState('1');
   const [loadingPdf, setLoadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [changePdfOpen, setChangePdfOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportSource, setExportSource] = useState<ExportDialogSource | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
 
   // Zoom & Fullscreen state (independent of overlay/watermark/page-number physical sizes)
   const [zoom, setZoom] = useState(1);
@@ -114,7 +122,6 @@ export function SignPdfView({
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const pageFrameRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isPanning, setIsPanning] = useState(false);
   const panStateRef = useRef<{
@@ -263,7 +270,31 @@ export function SignPdfView({
     });
   };
 
-  const handleLoadPdf = async (file: File) => {
+  const handleLoadPdf = async (files: File[]) => {
+    setPdfError(null);
+    const validation = await validatePdfFiles(files.slice(0, 1));
+    if (validation.empty.length > 0) {
+      setPdfError(t.validation.pdfEmpty);
+      onNotify('error', t.validation.pdfEmpty);
+      return;
+    }
+    if (validation.tooLarge.length > 0) {
+      const msg = formatTranslation(t.validation.pdfTooLarge, {
+        count: validation.tooLarge.length,
+        max: MAX_PDF_FILE_MB,
+      });
+      setPdfError(msg);
+      onNotify('error', msg);
+      return;
+    }
+    if (validation.invalidSignature.length > 0 || validation.unsupported.length > 0) {
+      setPdfError(t.validation.invalidPdfSignature);
+      onNotify('error', t.validation.invalidPdfSignature);
+      return;
+    }
+    const file = validation.accepted[0];
+    if (!file) return;
+
     setLoadingPdf(true);
     try {
       const buf = await file.arrayBuffer();
@@ -287,7 +318,9 @@ export function SignPdfView({
       setSelectedId(null);
       setZoomMode('fit-page');
       setWatermark((prev) => ({ ...prev, selectedPages: [1] }));
+      setChangePdfOpen(false);
     } catch {
+      setPdfError(t.pdfTools.failed);
       onNotify('error', t.pdfTools.failed);
     } finally {
       setLoadingPdf(false);
@@ -582,10 +615,14 @@ export function SignPdfView({
         pageRotations,
       });
       const base = sanitizeFilename(pdfFile.name.replace(/\.pdf$/i, ''));
-      triggerDownload(
-        new Blob([bytes as BlobPart], { type: 'application/pdf' }),
-        `${base}-signed.pdf`,
-      );
+      setExportSource({
+        kind: 'file',
+        blob: new Blob([bytes as BlobPart], { type: 'application/pdf' }),
+        fileName: `${base}-signed.pdf`,
+        mimeType: 'application/pdf',
+        fileLabel: 'PDF',
+      });
+      setExportOpen(true);
       onNotify('success', t.signPdf.exportSuccess);
     } catch {
       onNotify('error', t.signPdf.exportError);
@@ -991,18 +1028,6 @@ export function SignPdfView({
         isFullscreen ? 'fixed inset-0 z-50' : embedded ? 'h-full min-h-[580px] rounded-xl border border-slate-200 dark:border-slate-800' : 'flex-1'
       }`}
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/pdf"
-        aria-label={t.signPdf.uploadPdf}
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleLoadPdf(f);
-          e.target.value = '';
-        }}
-      />
 
       {/* Top Bar */}
       <div className="shrink-0 px-3 sm:px-6 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -1051,7 +1076,10 @@ export function SignPdfView({
 
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              setPdfError(null);
+              setChangePdfOpen(true);
+            }}
             className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800 sm:px-3 whitespace-nowrap"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
@@ -1082,30 +1110,23 @@ export function SignPdfView({
 
       {/* Main Content */}
       {!pdfFile ? (
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 p-8 sm:p-10 text-center">
-            {loadingPdf ? (
-              <Loader2 className="w-9 h-9 mx-auto text-blue-600 animate-spin" />
-            ) : (
-              <PenTool className="w-9 h-9 mx-auto text-blue-600 dark:text-blue-400" />
-            )}
-            <h2 className="mt-4 text-lg font-semibold text-slate-900 dark:text-slate-100">
-              {t.signPdf.emptyTitle}
-            </h2>
-            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              {t.signPdf.emptyDesc}
-            </p>
-            <button
-              type="button"
-              disabled={loadingPdf}
-              onClick={() => fileInputRef.current?.click()}
-              className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
-            >
-              <FilePlus2 className="w-4 h-4" />
-              <span>{t.signPdf.uploadPdf}</span>
-            </button>
+        <div className="flex-1 flex items-center justify-center p-4 sm:p-6 overflow-y-auto cj-scroll">
+          <div className="w-full max-w-xl space-y-4">
+            <FileDropzone
+              t={t}
+              accept={PDF_ACCEPT}
+              multiple={false}
+              loading={loadingPdf}
+              error={pdfError}
+              maxSizeMb={MAX_PDF_FILE_MB}
+              title={t.signPdf.emptyTitle}
+              subtitle={t.signPdf.emptyDesc}
+              buttonLabel={t.signPdf.uploadPdf}
+              onFilesSelected={handleLoadPdf}
+              onDismissError={() => setPdfError(null)}
+            />
 
-            <div className="mt-6 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-left flex gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-left flex gap-2.5 text-xs text-amber-800 dark:text-amber-300">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{t.signPdf.visualNotice}</span>
             </div>
@@ -1563,6 +1584,57 @@ export function SignPdfView({
             tintHex: sig.color ?? null,
           });
         }}
+      />
+
+      {changePdfOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.signPdf.changePdf}
+          onClick={() => !loadingPdf && setChangePdfOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {pdfFile ? t.signPdf.changePdf : t.signPdf.uploadPdf}
+              </h2>
+              <button
+                type="button"
+                disabled={loadingPdf}
+                onClick={() => setChangePdfOpen(false)}
+                aria-label={t.common.close}
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <FileDropzone
+              t={t}
+              accept={PDF_ACCEPT}
+              multiple={false}
+              loading={loadingPdf}
+              error={pdfError}
+              maxSizeMb={MAX_PDF_FILE_MB}
+              title={t.dropzone.dropPdf}
+              subtitle={t.dropzone.acceptedPdf}
+              buttonLabel={t.signPdf.uploadPdf}
+              onFilesSelected={handleLoadPdf}
+              onDismissError={() => setPdfError(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      <ExportDialog
+        open={exportOpen}
+        t={t}
+        source={exportSource}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
       />
     </div>
   );

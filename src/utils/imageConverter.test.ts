@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeRgbaToBmpBytes, formatExtensionFromMime } from './imageConverter';
+import {
+  encodeRgbaToBmpBytes,
+  formatExtensionFromMime,
+  resolveConvertedMimeAndExt,
+} from './imageConverter';
 
 test('formatExtensionFromMime maps MIME types to canonical extensions', () => {
   assert.equal(formatExtensionFromMime('image/png'), 'png');
@@ -56,4 +60,22 @@ test('encodeRgbaToBmpBytes writes valid 24-bit uncompressed BMP header and BGR r
   assert.equal(bytes[63], 0);
   assert.equal(bytes[64], 0);
   assert.equal(bytes[65], 0);
+});
+
+test('resolveConvertedMimeAndExt prevents silent AVIF-to-PNG extension mismatch', () => {
+  assert.deepEqual(resolveConvertedMimeAndExt('image/avif', 'image/png'), {
+    mime: 'image/png',
+    ext: 'png',
+    fellBack: true,
+  });
+  assert.deepEqual(resolveConvertedMimeAndExt('image/webp', 'image/webp'), {
+    mime: 'image/webp',
+    ext: 'webp',
+    fellBack: false,
+  });
+  assert.deepEqual(resolveConvertedMimeAndExt('image/jpeg', ''), {
+    mime: 'image/jpeg',
+    ext: 'jpg',
+    fellBack: false,
+  });
 });

@@ -34,7 +34,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation, type TranslationDict } from '../i18n/translations';
 import {
   type AnnotationItem,
   type CropPreset,
@@ -65,7 +65,14 @@ import {
   moveQuadEdge,
   translateQuad,
 } from '../utils/geometry';
+import {
+  MAX_IMAGE_FILE_MB,
+  SCAN_IMAGE_ACCEPT,
+  validateImageFilesWithSignatures,
+} from '../utils/uploadValidation';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ExportDialog, type ExportDialogSource } from './common/ExportDialog';
+import { FileDropzone } from './common/FileDropzone';
 import { PdfExportModal } from './PdfExportModal';
 import { SaveImageModal } from './SaveImageModal';
 import { SignatureModal } from './SignatureModal';
@@ -196,12 +203,16 @@ export function DocumentEditor({
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 680 });
   const mainCanvasRef = useRef<HTMLCanvasElement>(null);
   const originalCanvasRef = useRef<HTMLCanvasElement>(null);
-  const addPageInputRef = useRef<HTMLInputElement>(null);
   const autosaveTimerRef = useRef<number | null>(null);
   const dragPageIdRef = useRef<string | null>(null);
 
   // Modals
+  const [addPagesOpen, setAddPagesOpen] = useState(false);
+  const [addPagesError, setAddPagesError] = useState<string | null>(null);
+  const [addPagesHeic, setAddPagesHeic] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [pdfExportSource, setPdfExportSource] = useState<ExportDialogSource | null>(null);
+  const [pdfExportDialogOpen, setPdfExportDialogOpen] = useState(false);
   const [saveImageOpen, setSaveImageOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -338,7 +349,9 @@ export function DocumentEditor({
         handleManualSave();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
-        addPageInputRef.current?.click();
+        setAddPagesError(null);
+        setAddPagesHeic(false);
+        setAddPagesOpen(true);
       } else if (e.key === 'Delete' && !isTyping && activePage && doc.pages.length > 1) {
         setConfirmDeletePageId(activePage.id);
       }
@@ -711,12 +724,49 @@ export function DocumentEditor({
 
   // Multi-page operations
   const handleAddPagesFromFiles = async (files: File[]) => {
-    const imgs = files.filter((f) => f.type.startsWith('image/'));
-    if (imgs.length === 0) return;
+    setAddPagesError(null);
+    setAddPagesHeic(false);
+    const validation = await validateImageFilesWithSignatures(files);
+    if (validation.heic.length > 0) {
+      setAddPagesHeic(true);
+      onNotify('warning', t.validation.heicTitle);
+    }
+    if (validation.invalidSignature.length > 0) {
+      setAddPagesError(t.validation.invalidImageSignature);
+      onNotify('error', t.validation.invalidImageSignature);
+    }
+    if (validation.unsupported.length > 0) {
+      const msg = formatTranslation(t.common.unsupportedImagesSkipped, {
+        count: validation.unsupported.length,
+      });
+      setAddPagesError((prev) => (prev ? `${prev} ${msg}` : msg));
+      onNotify('error', msg);
+    }
+    if (validation.tooLarge.length > 0) {
+      const msg = formatTranslation(t.common.tooLargeImagesSkipped, {
+        count: validation.tooLarge.length,
+        max: MAX_IMAGE_FILE_MB,
+      });
+      setAddPagesError((prev) => (prev ? `${prev} ${msg}` : msg));
+      onNotify('warning', msg);
+    }
+    if (validation.accepted.length === 0) return;
+
     try {
       const added: ScannedPage[] = [];
-      for (const file of imgs) {
+      for (const file of validation.accepted) {
         const res = await processUploadedImageFile(file);
+        if (res.wasResized && res.originalWidth && res.originalHeight) {
+          onNotify(
+            'info',
+            formatTranslation(t.validation.resizedToCanvasLimit, {
+              w: res.width,
+              h: res.height,
+              ow: res.originalWidth,
+              oh: res.originalHeight,
+            }),
+          );
+        }
         added.push({
           id: generateId('page'),
           originalDataUrl: res.originalDataUrl,
@@ -734,11 +784,14 @@ export function DocumentEditor({
             ],
             annotations: [],
           },
+          sourceMime: file.type || undefined,
+          sourceBytes: file.size,
           createdAt: Date.now(),
         });
       }
       commitDocChange((prev) => ({ ...prev, pages: [...prev.pages, ...added] }));
       setActivePageId(added[0].id);
+      setAddPagesOpen(false);
     } catch {
       onNotify('error', t.common.error);
     }
@@ -824,17 +877,26 @@ export function DocumentEditor({
   const handleExportPdf = async (settings: PdfExportSettings) => {
     setExportingPdf(true);
     try {
-      const { downloadDocumentAsPdf } = await import('../utils/pdfEngine');
+      const { exportPagesToPdfBytes } = await import('../utils/pdfEngine');
+      const { sanitizeFilename } = await import('../utils/pdfUtils');
       const pagesToExport =
         settings.selectedOnly && selectedIds.size > 0
           ? doc.pages.filter((p) => selectedIds.has(p.id))
           : doc.pages;
-      await downloadDocumentAsPdf(
+      const bytes = await exportPagesToPdfBytes(
         pagesToExport,
         settings,
-        settings.title || doc.name,
         (cur, tot) => setExportProgress(`${cur}/${tot}`),
       );
+      const safeName = sanitizeFilename(settings.title || doc.name, 'document');
+      setPdfExportSource({
+        kind: 'file',
+        blob: new Blob([bytes as BlobPart], { type: 'application/pdf' }),
+        fileName: `${safeName}.pdf`,
+        mimeType: 'application/pdf',
+        fileLabel: 'PDF',
+      });
+      setPdfExportDialogOpen(true);
       onNotify('success', t.pdfExport.exportSuccess);
       setExportOpen(false);
     } catch {
@@ -890,18 +952,6 @@ export function DocumentEditor({
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-100 dark:bg-slate-950">
-      <input
-        ref={addPageInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        multiple
-        className="hidden"
-        onChange={(e) => {
-          const files = Array.from(e.target.files || []);
-          if (files.length > 0) handleAddPagesFromFiles(files);
-          e.target.value = '';
-        }}
-      />
 
       {/* Top Toolbar */}
       <header className="shrink-0 h-14 px-3 sm:px-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
@@ -1058,8 +1108,12 @@ export function DocumentEditor({
             <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => addPageInputRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50"
+              onClick={() => {
+                setAddPagesError(null);
+                setAddPagesHeic(false);
+                setAddPagesOpen(true);
+              }}
+              className="inline-flex min-h-9 items-center gap-1 px-2 py-1 text-xs font-medium rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t.common.add}</span>
@@ -2281,6 +2335,56 @@ export function DocumentEditor({
         onClose={() => setExportOpen(false)}
         onExport={handleExportPdf}
       />
+
+      <ExportDialog
+        open={pdfExportDialogOpen}
+        t={t}
+        source={pdfExportSource}
+        onClose={() => setPdfExportDialogOpen(false)}
+        onNotify={onNotify}
+      />
+
+      {addPagesOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.common.add}
+          onClick={() => setAddPagesOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {t.editor.pagesPanel} — {t.common.add}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAddPagesOpen(false)}
+                aria-label={t.common.close}
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <FileDropzone
+              t={t}
+              accept={SCAN_IMAGE_ACCEPT}
+              multiple
+              error={addPagesError}
+              heicWarning={addPagesHeic}
+              maxSizeMb={MAX_IMAGE_FILE_MB}
+              title={t.dropzone.dropImages}
+              subtitle={t.dropzone.acceptedImages}
+              buttonLabel={t.common.add}
+              onFilesSelected={handleAddPagesFromFiles}
+              onDismissError={() => setAddPagesError(null)}
+            />
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmDeletePageId)}

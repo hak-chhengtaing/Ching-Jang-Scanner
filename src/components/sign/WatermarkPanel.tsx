@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Bold, Image as ImageIcon, Italic, Move, Type, Upload } from 'lucide-react';
+import { useState } from 'react';
+import { Bold, Image as ImageIcon, Italic, Move, Type } from 'lucide-react';
 import type { TranslationDict } from '../../i18n/translations';
 import {
   type PdfWatermarkConfig,
@@ -9,6 +9,12 @@ import {
   getWatermarkPresetCoords,
   resolveWatermarkTargetPages,
 } from '../../utils/pageNumberUtils';
+import {
+  MAX_IMAGE_FILE_MB,
+  SCAN_IMAGE_ACCEPT,
+  validateImageFilesWithSignatures,
+} from '../../utils/uploadValidation';
+import { FileDropzone } from '../common/FileDropzone';
 
 interface WatermarkPanelProps {
   t: TranslationDict;
@@ -31,20 +37,31 @@ const GRID_POSITIONS: Array<{ id: WatermarkPosition; short: string }> = [
 ];
 
 export function WatermarkPanel({ t, config, totalPages, onChange, onNotify }: WatermarkPanelProps) {
-  const wmImgInputRef = useRef<HTMLInputElement>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [heicWarning, setHeicWarning] = useState(false);
   const wmT = t.signPdf.watermark;
   const targetPages = resolveWatermarkTargetPages(totalPages, config);
 
-  const handleImageUpload = (file: File) => {
-    const ok =
-      file.type === 'image/png' ||
-      file.type === 'image/jpeg' ||
-      file.type === 'image/webp' ||
-      /\.(png|jpe?g|webp)$/i.test(file.name);
-    if (!ok) {
+  const handleImageFilesSelected = async (files: File[]) => {
+    setUploadError(null);
+    setHeicWarning(false);
+    const validation = await validateImageFilesWithSignatures(files.slice(0, 1));
+    if (validation.heic.length > 0) {
+      setHeicWarning(true);
+      onNotify('warning', t.validation.heicTitle);
+      return;
+    }
+    if (validation.invalidSignature.length > 0) {
+      setUploadError(t.validation.invalidImageSignature);
+      onNotify('error', t.validation.invalidImageSignature);
+      return;
+    }
+    if (validation.unsupported.length > 0 || validation.tooLarge.length > 0 || validation.accepted.length === 0) {
+      setUploadError(t.dashboard.invalidFile);
       onNotify('error', t.dashboard.invalidFile);
       return;
     }
+    const file = validation.accepted[0];
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result);
@@ -88,18 +105,6 @@ export function WatermarkPanel({ t, config, totalPages, onChange, onNotify }: Wa
 
   return (
     <div className="space-y-4">
-      <input
-        ref={wmImgInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        aria-label={wmT.uploadImage}
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleImageUpload(f);
-          e.target.value = '';
-        }}
-      />
 
       {/* Enable Toggle */}
       <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer">
@@ -231,31 +236,29 @@ export function WatermarkPanel({ t, config, totalPages, onChange, onNotify }: Wa
       ) : (
         /* Image Watermark Controls */
         <div className="space-y-3">
-          {config.imageDataUrl ? (
+          {config.imageDataUrl && (
             <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white cj-canvas-bg p-3 flex flex-col items-center gap-2">
               <img
                 src={config.imageDataUrl}
                 alt="Watermark preview"
                 className="max-h-24 object-contain"
               />
-              <button
-                type="button"
-                onClick={() => wmImgInputRef.current?.click()}
-                className="px-3 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                {wmT.changeImage}
-              </button>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => wmImgInputRef.current?.click()}
-              className="w-full py-6 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:border-blue-500"
-            >
-              <Upload className="w-5 h-5" />
-              <span>{wmT.uploadImage}</span>
-            </button>
           )}
+          <FileDropzone
+            t={t}
+            variant="compact"
+            accept={SCAN_IMAGE_ACCEPT}
+            multiple={false}
+            error={uploadError}
+            heicWarning={heicWarning}
+            maxSizeMb={MAX_IMAGE_FILE_MB}
+            title={config.imageDataUrl ? wmT.changeImage : wmT.uploadImage}
+            buttonLabel={config.imageDataUrl ? wmT.changeImage : wmT.uploadImage}
+            ariaLabel={wmT.uploadImage}
+            onFilesSelected={handleImageFilesSelected}
+            onDismissError={() => setUploadError(null)}
+          />
           <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
