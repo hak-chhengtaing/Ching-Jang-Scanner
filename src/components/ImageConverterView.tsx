@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation } from '../i18n/translations';
 import type { ImageOutputFormat } from '../types/scanner';
 import { generateId, triggerDownload } from '../utils/canvasEngine';
 import {
@@ -22,6 +23,10 @@ import {
   formatExtensionFromMime,
 } from '../utils/imageConverter';
 import { formatBytes, sanitizeFilename } from '../utils/pdfUtils';
+import {
+  MAX_IMAGE_FILE_BYTES,
+  validateConverterImageFiles,
+} from '../utils/uploadValidation';
 
 interface ImageConverterViewProps {
   t: TranslationDict;
@@ -69,11 +74,38 @@ export function ImageConverterView({ t, onNotify }: ImageConverterViewProps) {
   }, []);
 
   const addFiles = (files: File[]) => {
-    const valid = files.filter(
-      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|avif|tiff?)$/i.test(f.name),
+    const validation = validateConverterImageFiles(
+      files,
+      items.map((item) => item.file),
     );
+    if (validation.unsupported.length > 0) {
+      onNotify(
+        'error',
+        formatTranslation(t.common.unsupportedImagesSkipped, {
+          count: validation.unsupported.length,
+        }),
+      );
+    }
+    if (validation.tooLarge.length > 0) {
+      onNotify(
+        'warning',
+        formatTranslation(t.common.tooLargeImagesSkipped, {
+          count: validation.tooLarge.length,
+          max: MAX_IMAGE_FILE_BYTES / (1024 * 1024),
+        }),
+      );
+    }
+    if (validation.duplicates.length > 0) {
+      onNotify(
+        'info',
+        formatTranslation(t.common.duplicateImagesSkipped, {
+          count: validation.duplicates.length,
+        }),
+      );
+    }
+    const valid = validation.accepted;
     if (valid.length === 0) {
-      onNotify('error', t.dashboard.invalidFile);
+      if (validation.rejected.length === 0) onNotify('error', t.dashboard.invalidFile);
       return;
     }
     const additions: QueueItem[] = valid.map((file) => ({

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Copy,
@@ -6,13 +6,15 @@ import {
   Loader2,
   Save,
   ScanText,
+  Square,
   Upload,
 } from 'lucide-react';
-import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation, type TranslationDict } from '../i18n/translations';
 import type { OcrLanguage, ScanDocument } from '../types/scanner';
 import { processUploadedImageFile, triggerDownload } from '../utils/canvasEngine';
-import { type OcrProgress, recognizeImageText } from '../utils/ocrEngine';
+import { createOcrSession, type OcrProgress, type OcrSession } from '../utils/ocrEngine';
 import { sanitizeFilename } from '../utils/pdfUtils';
+import { MAX_IMAGE_FILE_BYTES, validateScanImageFiles } from '../utils/uploadValidation';
 
 interface OcrViewProps {
   t: TranslationDict;
@@ -37,13 +39,43 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
   const [progress, setProgress] = useState<OcrProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [extractedText, setExtractedText] = useState('');
+  const [pageProgress, setPageProgress] = useState<{ current: number; total: number } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cancelRequestedRef = useRef(false);
+  const sessionRef = useRef<OcrSession | null>(null);
 
   const activeDoc = documents.find((d) => d.id === selectedDocId) ?? documents[0];
   const activePage = activeDoc?.pages[selectedPageIdx] ?? activeDoc?.pages[0];
 
+  // Make sure a running Tesseract worker is released if the view unmounts.
+  useEffect(() => {
+    return () => {
+      cancelRequestedRef.current = true;
+      const session = sessionRef.current;
+      sessionRef.current = null;
+      if (session) void session.terminate();
+    };
+  }, []);
+
   const handleUpload = async (file: File) => {
+    const validation = validateScanImageFiles([file]);
+    if (validation.accepted.length === 0) {
+      if (validation.unsupported.length > 0) {
+        onNotify('error', t.dashboard.invalidFile);
+      } else if (validation.tooLarge.length > 0) {
+        onNotify(
+          'warning',
+          formatTranslation(t.common.tooLargeImagesSkipped, {
+            count: validation.tooLarge.length,
+            max: MAX_IMAGE_FILE_BYTES / (1024 * 1024),
+          }),
+        );
+      } else {
+        onNotify('error', t.common.error);
+      }
+      return;
+    }
     try {
       const processed = await processUploadedImageFile(file);
       setUploadedPreview(processed.originalDataUrl);
@@ -52,6 +84,13 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
     } catch {
       onNotify('error', t.dashboard.invalidFile);
     }
+  };
+
+  const handleCancelOcr = () => {
+    cancelRequestedRef.current = true;
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    if (session) void session.terminate();
   };
 
   const handleRunOcr = async () => {
@@ -77,32 +116,48 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
     }
 
     setRunning(true);
+    cancelRequestedRef.current = false;
+    setPageProgress(targets.length > 1 ? { current: 0, total: targets.length } : null);
     try {
+      // One worker is reused for every page in this run so the language model
+      // is not initialized or verified again per page.
+      const session = await createOcrSession(language, (p) => setProgress(p));
+      sessionRef.current = session;
       const parts: string[] = [];
       for (const target of targets) {
-        const res = await recognizeImageText(target.url, language, (p) => {
-          setProgress({
-            ...p,
-            rawStatus: targets.length > 1 ? `Page ${target.num}/${targets.length}` : p.rawStatus,
-          });
-        });
+        if (cancelRequestedRef.current) break;
+        setPageProgress({ current: target.num, total: targets.length });
+        const res = await session.recognize(target.url, (p) => setProgress(p));
         if (targets.length > 1) {
           parts.push(`${t.ocr.pageHeader} ${target.num} ---\n${res.text}`);
         } else {
           parts.push(res.text);
         }
+        if (parts.length > 0) setExtractedText(parts.join('\n\n').trim());
       }
-      setExtractedText(parts.join('\n\n').trim());
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('KHMER_OCR_LOAD_ERROR') || language === 'khm' || language === 'eng+khm') {
-        setErrorMsg(t.ocr.khmerLoadError);
+      if (cancelRequestedRef.current) {
+        onNotify('info', t.ocr.cancelled);
       } else {
-        setErrorMsg(t.ocr.genericError);
+        setExtractedText(parts.join('\n\n').trim());
+      }
+    } catch (err) {
+      if (!cancelRequestedRef.current) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('KHMER_OCR_LOAD_ERROR') || language === 'khm' || language === 'eng+khm') {
+          setErrorMsg(t.ocr.khmerLoadError);
+        } else {
+          setErrorMsg(t.ocr.genericError);
+        }
+      } else {
+        onNotify('info', t.ocr.cancelled);
       }
     } finally {
+      const session = sessionRef.current;
+      sessionRef.current = null;
+      if (session) await session.terminate();
       setRunning(false);
       setProgress(null);
+      setPageProgress(null);
     }
   };
 
@@ -234,10 +289,11 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
                   ref={fileInputRef}
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
+                  aria-label={t.ocr.uploadImage}
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleUpload(f);
+                    if (f) void handleUpload(f);
                     e.target.value = '';
                   }}
                 />
@@ -282,19 +338,40 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
               )}
             </div>
 
-            <button
-              type="button"
-              disabled={running}
-              onClick={handleRunOcr}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-55"
-            >
-              {running ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <ScanText className="w-4 h-4" />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={running}
+                onClick={handleRunOcr}
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-55"
+              >
+                {running ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ScanText className="w-4 h-4" />
+                )}
+                <span>{running ? t.ocr.recognizing : t.ocr.startBtn}</span>
+              </button>
+              {running && (
+                <button
+                  type="button"
+                  onClick={handleCancelOcr}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>{t.ocr.cancelBtn}</span>
+                </button>
               )}
-              <span>{running ? t.ocr.recognizing : t.ocr.startBtn}</span>
-            </button>
+            </div>
+
+            {running && pageProgress && pageProgress.total > 1 && (
+              <p className="text-xs font-medium tabular-nums text-slate-600 dark:text-slate-400">
+                {formatTranslation(t.ocr.pageProgress, {
+                  current: pageProgress.current,
+                  total: pageProgress.total,
+                })}
+              </p>
+            )}
 
             {running && progress && (
               <div className="space-y-1.5">
@@ -314,6 +391,11 @@ export function OcrView({ t, documents, onSaveOcrToPage, onNotify }: OcrViewProp
                     style={{ width: `${Math.min(100, Math.max(4, progress.progress))}%` }}
                   />
                 </div>
+                {progress.status === 'loading' && (
+                  <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    {t.ocr.progressLoadHint}
+                  </p>
+                )}
               </div>
             )}
 

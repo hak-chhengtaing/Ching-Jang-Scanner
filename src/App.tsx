@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   FileStack,
@@ -16,22 +16,14 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { AboutView } from './components/AboutView';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { BrandLogo } from './components/BrandLogo';
-import { DashboardView } from './components/DashboardView';
-import { DocumentEditor } from './components/DocumentEditor';
-import { ImageConverterView } from './components/ImageConverterView';
 import { LandingPage } from './components/LandingPage';
 import { LoadingScreen } from './components/LoadingScreen';
-import { OcrView } from './components/OcrView';
 import { PdfExportModal } from './components/PdfExportModal';
-import { PdfToolsView } from './components/PdfToolsView';
-import { ScannerView } from './components/ScannerView';
-import { SettingsView } from './components/SettingsView';
-import { SignPdfView } from './components/SignPdfView';
 import { ToastContainer } from './components/ToastContainer';
 import type { EditorTabId, QuickToolAction, SignToolTab } from './data/quickTools';
-import { getTranslations } from './i18n/translations';
+import { formatTranslation, getTranslations } from './i18n/translations';
 import {
   type AppLanguage,
   type AppView,
@@ -47,9 +39,60 @@ import {
   type ToastMessage,
 } from './types/scanner';
 import { generateId, processUploadedImageFile } from './utils/canvasEngine';
-import { downloadDocumentAsPdf, importPdfFileAsPages } from './utils/pdfEngine';
 import { formatBytes } from './utils/pdfUtils';
 import { seedSampleDataIfFirstRun } from './utils/sampleDocs';
+import {
+  MAX_IMAGE_FILE_BYTES,
+  validateScanImageFiles,
+} from './utils/uploadValidation';
+
+// Heavy workspace views are code-split so the landing screen and first paint
+// do not download the editor, PDF engine, or OCR libraries up front.
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const DocumentEditor = lazy(() =>
+  import('./components/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
+);
+const ScannerView = lazy(() =>
+  import('./components/ScannerView').then((m) => ({ default: m.ScannerView })),
+);
+const SignPdfView = lazy(() =>
+  import('./components/SignPdfView').then((m) => ({ default: m.SignPdfView })),
+);
+const PdfToolsView = lazy(() =>
+  import('./components/PdfToolsView').then((m) => ({ default: m.PdfToolsView })),
+);
+const ImageConverterView = lazy(() =>
+  import('./components/ImageConverterView').then((m) => ({ default: m.ImageConverterView })),
+);
+const OcrView = lazy(() =>
+  import('./components/OcrView').then((m) => ({ default: m.OcrView })),
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+const AboutView = lazy(() =>
+  import('./components/AboutView').then((m) => ({ default: m.AboutView })),
+);
+
+function ViewFallback({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-1 items-center justify-center p-8 text-sm text-slate-500 dark:text-slate-400"
+    >
+      <span className="inline-flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600 dark:border-slate-700 dark:border-t-blue-400"
+        />
+        {label}
+      </span>
+    </div>
+  );
+}
 import {
   clearAllLocalData,
   deleteDocument,
@@ -115,13 +158,24 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const t = getTranslations(language);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
 
   const notify = useCallback((type: ToastMessage['type'], message: string) => {
     const id = generateId('toast');
     setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 3600);
+    toastTimersRef.current.set(id, timer);
+  }, []);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
   }, []);
 
   // Sync HTML lang attribute
@@ -220,39 +274,73 @@ export default function App() {
   };
 
   const handleQuickUploadImages = async (files: File[]) => {
-    const valid = files.filter((f) => f.type.startsWith('image/'));
+    const validation = validateScanImageFiles(files);
+    if (validation.unsupported.length > 0) {
+      notify(
+        'error',
+        formatTranslation(t.common.unsupportedImagesSkipped, { count: validation.unsupported.length }),
+      );
+    }
+    if (validation.tooLarge.length > 0) {
+      notify(
+        'warning',
+        formatTranslation(t.common.tooLargeImagesSkipped, {
+          count: validation.tooLarge.length,
+          max: MAX_IMAGE_FILE_BYTES / (1024 * 1024),
+        }),
+      );
+    }
+    if (validation.duplicates.length > 0) {
+      notify(
+        'info',
+        formatTranslation(t.common.duplicateImagesSkipped, { count: validation.duplicates.length }),
+      );
+    }
+    const valid = validation.accepted;
     if (valid.length === 0) {
-      notify('error', t.dashboard.invalidFile);
+      if (validation.rejected.length === 0) notify('error', t.dashboard.invalidFile);
       return;
     }
     try {
       const pages: ScannedPage[] = [];
+      let failedCount = 0;
       for (const file of valid) {
-        const res = await processUploadedImageFile(file);
-        pages.push({
-          id: generateId('page'),
-          originalDataUrl: res.originalDataUrl,
-          thumbnailDataUrl: res.thumbnailDataUrl,
-          width: res.width,
-          height: res.height,
-          edits: {
-            ...DEFAULT_EDIT_STATE,
-            adjustments: { ...DEFAULT_ADJUSTMENTS },
-            cropQuad: [
-              { x: 0, y: 0 },
-              { x: 1, y: 0 },
-              { x: 1, y: 1 },
-              { x: 0, y: 1 },
-            ],
-            annotations: [],
-          },
-          createdAt: Date.now(),
-        });
+        try {
+          const res = await processUploadedImageFile(file);
+          pages.push({
+            id: generateId('page'),
+            originalDataUrl: res.originalDataUrl,
+            thumbnailDataUrl: res.thumbnailDataUrl,
+            width: res.width,
+            height: res.height,
+            edits: {
+              ...DEFAULT_EDIT_STATE,
+              adjustments: { ...DEFAULT_ADJUSTMENTS },
+              cropQuad: [
+                { x: 0, y: 0 },
+                { x: 1, y: 0 },
+                { x: 1, y: 1 },
+                { x: 0, y: 1 },
+              ],
+              annotations: [],
+            },
+            sourceMime: file.type || undefined,
+            sourceBytes: file.size,
+            createdAt: Date.now(),
+          });
+        } catch {
+          failedCount += 1;
+        }
+      }
+      if (pages.length === 0) {
+        notify('error', t.common.error);
+        return;
       }
       const name =
         valid.length === 1 ? valid[0].name.replace(/\.[^.]+$/, '') : undefined;
       await handleCreateDocFromPages(pages, name);
       notify('success', t.dashboard.importSuccess);
+      if (failedCount > 0) notify('error', t.common.error);
     } catch {
       notify('error', t.common.error);
     }
@@ -260,6 +348,7 @@ export default function App() {
 
   const handleQuickImportPdf = async (file: File) => {
     try {
+      const { importPdfFileAsPages } = await import('./utils/pdfEngine');
       const pages = await importPdfFileAsPages(file);
       if (pages.length === 0) {
         notify('error', t.pdfTools.failed);
@@ -303,6 +392,16 @@ export default function App() {
     await refreshLibrary();
     notify('success', t.dashboard.docDeleted);
   };
+
+  const handleDeleteDocs = useCallback(
+    async (docIds: string[]) => {
+      await Promise.all(docIds.map((id) => deleteDocument(id)));
+      setActiveDocId((current) => (current && docIds.includes(current) ? null : current));
+      await refreshLibrary();
+      notify('success', t.dashboard.documentsDeleted);
+    },
+    [notify, refreshLibrary, t.dashboard.documentsDeleted],
+  );
 
   const handleMoveDoc = async (docId: string, folderId: string | null) => {
     const target = documents.find((d) => d.id === docId);
@@ -357,6 +456,7 @@ export default function App() {
     if (!exportingDoc) return;
     setExportBusy(true);
     try {
+      const { downloadDocumentAsPdf } = await import('./utils/pdfEngine');
       await downloadDocumentAsPdf(
         exportingDoc.pages,
         settings,
@@ -378,6 +478,12 @@ export default function App() {
   };
 
   const activeDoc = documents.find((d) => d.id === activeDocId) ?? null;
+
+  // Never leave the editor view mounted without a document (e.g. after the
+  // document was deleted) — fall back to the library instead of a blank screen.
+  useEffect(() => {
+    if (view === 'editor' && !activeDoc) setView('dashboard');
+  }, [view, activeDoc]);
 
   const handleQuickTool = useCallback(
     (action: QuickToolAction) => {
@@ -406,20 +512,26 @@ export default function App() {
     return (
       <>
         <LoadingScreen t={t} visible={isBootLoading} />
-        <LandingPage
-          t={t}
-          language={language}
-          onChangeLanguage={setLanguage}
-          theme={theme}
-          onChangeTheme={setTheme}
-          onNavigate={(target) => {
-            if (target === 'scanner') setScannerTab('camera');
-            if (target === 'pdf-tools') setPdfToolsTab('images-to-pdf');
-            if (target === 'sign-pdf') setSignPdfTab('sign');
-            setView(target);
-          }}
-          onQuickTool={handleQuickTool}
-        />
+        <AppErrorBoundary
+          title={t.common.crashTitle}
+          message={t.common.crashMessage}
+          reloadLabel={t.common.reload}
+        >
+          <LandingPage
+            t={t}
+            language={language}
+            onChangeLanguage={setLanguage}
+            theme={theme}
+            onChangeTheme={setTheme}
+            onNavigate={(target) => {
+              if (target === 'scanner') setScannerTab('camera');
+              if (target === 'pdf-tools') setPdfToolsTab('images-to-pdf');
+              if (target === 'sign-pdf') setSignPdfTab('sign');
+              setView(target);
+            }}
+            onQuickTool={handleQuickTool}
+          />
+        </AppErrorBoundary>
         <ToastContainer
           t={t}
           toasts={toasts}
@@ -433,17 +545,25 @@ export default function App() {
   if (view === 'editor' && activeDoc) {
     return (
       <div className="pt-safe flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-        <DocumentEditor
-          t={t}
-          document={activeDoc}
-          signatures={signatures}
-          initialRightTab={editorInitialTab}
-          onSaveDocument={handleSaveDoc}
-          onSaveSignature={handleSaveSig}
-          onDeleteSignature={handleDeleteSig}
-          onBack={() => setView('dashboard')}
-          onNotify={notify}
-        />
+        <AppErrorBoundary
+          title={t.common.crashTitle}
+          message={t.common.crashMessage}
+          reloadLabel={t.common.reload}
+        >
+          <Suspense fallback={<ViewFallback label={t.common.loading} />}>
+            <DocumentEditor
+              t={t}
+              document={activeDoc}
+              signatures={signatures}
+              initialRightTab={editorInitialTab}
+              onSaveDocument={handleSaveDoc}
+              onSaveSignature={handleSaveSig}
+              onDeleteSignature={handleDeleteSig}
+              onBack={() => setView('dashboard')}
+              onNotify={notify}
+            />
+          </Suspense>
+        </AppErrorBoundary>
         <ToastContainer
           t={t}
           toasts={toasts}
@@ -599,6 +719,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] md:pb-0">
+        <AppErrorBoundary
+          title={t.common.crashTitle}
+          message={t.common.crashMessage}
+          reloadLabel={t.common.reload}
+        >
+        <Suspense fallback={<ViewFallback label={t.common.loading} />}>
         {view === 'dashboard' && (
           <DashboardView
             t={t}
@@ -619,6 +745,7 @@ export default function App() {
             onRenameDocument={handleRenameDoc}
             onDuplicateDocument={handleDuplicateDoc}
             onDeleteDocument={handleDeleteDoc}
+            onDeleteDocuments={handleDeleteDocs}
             onMoveDocument={handleMoveDoc}
             onExportDocumentPdf={(doc) => setExportingDoc(doc)}
             onCreateFolder={handleCreateFolder}
@@ -701,6 +828,8 @@ export default function App() {
             onNotify={notify}
           />
         )}
+        </Suspense>
+        </AppErrorBoundary>
       </div>
 
       {/* Mobile Bottom Navigation */}

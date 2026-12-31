@@ -88,6 +88,15 @@ export const translations = {
       watermarkYPosition: 'Watermark Y position',
       movePageEarlier: 'Move page earlier',
       movePageLater: 'Move page later',
+      unsupportedImagesSkipped:
+        'Skipped {count} unsupported file(s). Only JPG, PNG, and WebP images are supported.',
+      tooLargeImagesSkipped: 'Skipped {count} file(s) larger than {max} MB.',
+      duplicateImagesSkipped: 'Skipped {count} duplicate image(s) already added.',
+      emptyImagesSkipped: 'Skipped {count} empty or unreadable image(s).',
+      processingFileProgress: 'Processing {current} of {total}…',
+      crashTitle: 'This view hit an unexpected error',
+      crashMessage: 'Your documents are safe in local storage. Reload the page to continue.',
+      reload: 'Reload',
     },
     landing: {
       heroEyebrow: 'Free · No Account Required · Browser-Only Processing',
@@ -194,6 +203,19 @@ export const translations = {
       docRenamed: 'Document renamed',
       pdfImported: 'PDF pages imported for editing',
       invalidFile: 'Unsupported file type. Please use JPG, PNG, WebP, or PDF.',
+      selectMode: 'Select',
+      selectedCount: '{count} selected',
+      deleteSelected: 'Delete selected',
+      deleteSelectedConfirm: 'Delete {count} selected document(s) permanently from local storage?',
+      documentsDeleted: 'Selected documents deleted',
+      previewDoc: 'Preview',
+      previewTitle: 'Document preview',
+      moreActions: 'More actions',
+      sortAscending: 'Sort ascending',
+      sortDescending: 'Sort descending',
+      selectDocument: 'Select {name}',
+      exitSelection: 'Exit selection',
+      closePreview: 'Close preview',
     },
     scanner: {
       title: 'Document Scanner',
@@ -882,6 +904,11 @@ export const translations = {
       chars: 'characters',
       words: 'words',
       pageHeader: '--- Page',
+      progressLoadHint:
+        'The language model downloads once and is cached on this device for later runs.',
+      cancelBtn: 'Stop',
+      cancelled: 'OCR stopped',
+      pageProgress: 'Page {current} of {total}',
     },
     settings: {
       title: 'Settings & Storage',
@@ -1097,6 +1124,15 @@ export const translations = {
       watermarkYPosition: 'ទីតាំង Watermark តាមអ័ក្ស Y',
       movePageEarlier: 'ផ្លាស់ទីទំព័រទៅមុន',
       movePageLater: 'ផ្លាស់ទីទំព័រទៅក្រោយ',
+      unsupportedImagesSkipped:
+        'បានរំលងឯកសារ {count} ដែលមិនគាំទ្រ។ គាំទ្រតែរូបភាព JPG, PNG និង WebP ប៉ុណ្ណោះ។',
+      tooLargeImagesSkipped: 'បានរំលងឯកសារ {count} ដែលធំជាង {max} MB។',
+      duplicateImagesSkipped: 'បានរំលងរូបភាពដូចគ្នា {count} ដែលបានបន្ថែមរួចហើយ។',
+      emptyImagesSkipped: 'បានរំលងរូបភាព {count} ដែលទទេ ឬអានមិនបាន។',
+      processingFileProgress: 'កំពុងដំណើរការ {current} ក្នុងចំណោម {total}…',
+      crashTitle: 'ទិដ្ឋភាពនេះបានជួបបញ្ហាមិនបានរំពឹង',
+      crashMessage: 'ឯកសាររបស់អ្នកនៅមានសុវត្ថិភាពក្នុងទំហំផ្ទុកក្នុងឧបករណ៍។ សូមផ្ទុកទំព័រឡើងវិញដើម្បីបន្ត។',
+      reload: 'ផ្ទុកឡើងវិញ',
     },
     landing: {
       heroEyebrow: 'ឥតគិតថ្លៃ · មិនបាច់ចុះឈ្មោះ · ដំណើរការក្នុងកម្មវិធីរុករក',
@@ -1203,6 +1239,20 @@ export const translations = {
       docRenamed: 'បានប្តូរឈ្មោះឯកសារ',
       pdfImported: 'បាននាំចូលទំព័រ PDF សម្រាប់កែសម្រួល',
       invalidFile: 'ប្រភេទឯកសារមិនគាំទ្រទេ។ សូមប្រើ JPG, PNG, WebP ឬ PDF។',
+      selectMode: 'ជ្រើសរើស',
+      selectedCount: 'បានជ្រើស {count}',
+      deleteSelected: 'លុបអ្វីដែលបានជ្រើស',
+      deleteSelectedConfirm:
+        'លុបឯកសារ {count} ដែលបានជ្រើសចេញពីទិន្នន័យក្នុងឧបករណ៍ជាស្ថាពរ?',
+      documentsDeleted: 'បានលុបឯកសារដែលបានជ្រើស',
+      previewDoc: 'មើលជាមុន',
+      previewTitle: 'មើលឯកសារជាមុន',
+      moreActions: 'សកម្មភាពបន្ថែម',
+      sortAscending: 'តម្រៀបឡើងលើ',
+      sortDescending: 'តម្រៀបចុះក្រោម',
+      selectDocument: 'ជ្រើស {name}',
+      exitSelection: 'ចាកចេញពីការជ្រើស',
+      closePreview: 'បិទការមើលជាមុន',
     },
     scanner: {
       title: 'ម៉ាស៊ីនស្កេនឯកសារ',
@@ -1888,6 +1938,11 @@ export const translations = {
       chars: 'តួអក្សរ',
       words: 'ពាក្យ',
       pageHeader: '--- ទំព័រ',
+      progressLoadHint:
+        'ម៉ូដែលភាសាត្រូវបានទាញយកតែម្តង ហើយរក្សាទុកក្នុងឧបករណ៍សម្រាប់ការប្រើលើកក្រោយ។',
+      cancelBtn: 'បញ្ឈប់',
+      cancelled: 'បានបញ្ឈប់ OCR',
+      pageProgress: 'ទំព័រ {current} ក្នុងចំណោម {total}',
     },
     settings: {
       title: 'ការកំណត់ និងទំហំផ្ទុក',
@@ -2019,6 +2074,16 @@ export const translations = {
 } as const;
 
 export type TranslationDict = typeof translations.en;
+
+/** Replace `{name}` placeholders in a translated template string. */
+export function formatTranslation(
+  template: string,
+  vars: Record<string, string | number>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in vars ? String(vars[key]) : match,
+  );
+}
 
 export function getTranslations(lang: AppLanguage): TranslationDict {
   return (translations[lang] ?? translations.en) as TranslationDict;

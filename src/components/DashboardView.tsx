@@ -1,13 +1,16 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   Copy,
+  Eye,
   FileDown,
   FilePlus2,
   FileText,
   Folder,
   FolderInput,
   FolderPlus,
+  ListChecks,
   MoreVertical,
   Pencil,
   Search,
@@ -15,8 +18,9 @@ import {
   SortDesc,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
-import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation, type TranslationDict } from '../i18n/translations';
 import type {
   DocumentFolder,
   ScanDocument,
@@ -40,6 +44,7 @@ interface DashboardViewProps {
   onRenameDocument: (docId: string, newName: string) => void;
   onDuplicateDocument: (docId: string) => void;
   onDeleteDocument: (docId: string) => void;
+  onDeleteDocuments: (docIds: string[]) => void;
   onMoveDocument: (docId: string, folderId: string | null) => void;
   onExportDocumentPdf: (doc: ScanDocument) => void;
   onCreateFolder: (name: string) => void;
@@ -60,6 +65,7 @@ export function DashboardView({
   onRenameDocument,
   onDuplicateDocument,
   onDeleteDocument,
+  onDeleteDocuments,
   onMoveDocument,
   onExportDocumentPdf,
   onCreateFolder,
@@ -70,6 +76,10 @@ export function DashboardView({
   const [sortField, setSortField] = useState<SortField>('updatedAt');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [isDragging, setIsDragging] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [previewDoc, setPreviewDoc] = useState<ScanDocument | null>(null);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
 
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -121,11 +131,54 @@ export function DashboardView({
       onQuickImportPdf(pdf);
       return;
     }
-    const imgs = files.filter((f) => f.type.startsWith('image/'));
-    if (imgs.length > 0) {
-      onQuickUploadImages(imgs);
+    if (files.length > 0) {
+      // Validation and skip notifications happen in the upload handler so
+      // unsupported drops are reported instead of silently ignored.
+      onQuickUploadImages(files);
     }
   };
+
+  const selectedVisibleIds = useMemo(
+    () => filteredDocs.filter((doc) => selectedIds.has(doc.id)).map((doc) => doc.id),
+    [filteredDocs, selectedIds],
+  );
+  const allVisibleSelected =
+    filteredDocs.length > 0 && selectedVisibleIds.length === filteredDocs.length;
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  };
+
+  const toggleSelected = (docId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) next.delete(docId);
+      else next.add(docId);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredDocs.map((doc) => doc.id)));
+    }
+  };
+
+  // Close rename/move/preview dialogs with Escape.
+  useEffect(() => {
+    if (!renamingDocId && !movingDocId && !previewDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setRenamingDocId(null);
+      setMovingDocId(null);
+      setPreviewDoc(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [renamingDocId, movingDocId, previewDoc]);
 
   const handleCreateFolderSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,13 +476,69 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-              aria-label={sortDir === 'asc' ? 'Ascending' : 'Descending'}
+              aria-label={sortDir === 'asc' ? t.dashboard.sortDescending : t.dashboard.sortAscending}
+              title={sortDir === 'asc' ? t.dashboard.sortDescending : t.dashboard.sortAscending}
               className="flex h-11 w-11 items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               {sortDir === 'asc' ? <SortAsc className="w-4 h-4" /> : <SortDesc className="w-4 h-4" />}
             </button>
+            {filteredDocs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectionMode) exitSelectionMode();
+                  else setSelectionMode(true);
+                }}
+                aria-pressed={selectionMode}
+                className={`inline-flex min-h-11 items-center gap-1.5 px-3 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  selectionMode
+                    ? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <ListChecks className="w-4 h-4 shrink-0" />
+                <span>{t.dashboard.selectMode}</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Multi-select action bar */}
+        {selectionMode && filteredDocs.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-3 py-2">
+            <div className="flex items-center gap-2 text-sm">
+              <span className="font-medium tabular-nums text-slate-800 dark:text-slate-100">
+                {formatTranslation(t.dashboard.selectedCount, { count: selectedVisibleIds.length })}
+              </span>
+              <button
+                type="button"
+                onClick={toggleSelectAll}
+                className="min-h-10 rounded-lg px-2.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-950/60"
+              >
+                {allVisibleSelected ? t.common.deselectAll : t.common.selectAll}
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={selectedVisibleIds.length === 0}
+                onClick={() => setConfirmBatchDelete(true)}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-40"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t.dashboard.deleteSelected}</span>
+              </button>
+              <button
+                type="button"
+                onClick={exitSelectionMode}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{t.dashboard.exitSelection}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Document Grid or Empty State */}
         {filteredDocs.length === 0 ? (
@@ -474,16 +583,29 @@ export function DashboardView({
                 ? folders.find((f) => f.id === doc.folderId)?.name
                 : null;
               const menuOpen = activeMenuDocId === doc.id;
+              const isSelected = selectedIds.has(doc.id);
 
               return (
                 <article
                   key={doc.id}
-                  className="group relative flex flex-col rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-600 transition-colors"
+                  className={`group relative flex flex-col rounded-xl bg-white dark:bg-slate-900 border transition-colors ${
+                    isSelected
+                      ? 'border-blue-600 ring-2 ring-blue-600/40 dark:border-blue-500'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-600'
+                  }`}
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenDocument(doc.id)}
-                    aria-label={`${doc.name} (${doc.pages.length} ${doc.pages.length === 1 ? t.common.page : t.common.pages})`}
+                    onClick={() => {
+                      if (selectionMode) toggleSelected(doc.id);
+                      else onOpenDocument(doc.id);
+                    }}
+                    aria-pressed={selectionMode ? isSelected : undefined}
+                    aria-label={
+                      selectionMode
+                        ? formatTranslation(t.dashboard.selectDocument, { name: doc.name })
+                        : `${doc.name} (${doc.pages.length} ${doc.pages.length === 1 ? t.common.page : t.common.pages})`
+                    }
                     className="relative aspect-[3/4] w-full overflow-hidden rounded-t-[11px] bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
                   >
                     {cover ? (
@@ -498,13 +620,28 @@ export function DashboardView({
                         <FileText className="w-8 h-8" />
                       </div>
                     )}
+                    {selectionMode && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border-2 transition-colors ${
+                          isSelected
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-white bg-slate-900/40 text-transparent'
+                        }`}
+                      >
+                        <Check className="h-4 w-4" />
+                      </span>
+                    )}
                   </button>
 
                   <div className="p-3 flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={() => onOpenDocument(doc.id)}
+                        onClick={() => {
+                          if (selectionMode) toggleSelected(doc.id);
+                          else onOpenDocument(doc.id);
+                        }}
                         className="block w-full text-left text-sm font-semibold text-slate-900 dark:text-slate-100 truncate hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                       >
                         {doc.name}
@@ -527,10 +664,13 @@ export function DashboardView({
                       </p>
                     </div>
 
+                    {!selectionMode && (
                     <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
-                        aria-label={`More actions for ${doc.name}`}
+                        aria-label={`${t.dashboard.moreActions}: ${doc.name}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
                         onClick={() => setActiveMenuDocId(menuOpen ? null : doc.id)}
                         className="flex h-10 w-10 -mr-1.5 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
                       >
@@ -539,6 +679,17 @@ export function DashboardView({
 
                       {menuOpen && (
                         <div className="absolute right-0 bottom-full mb-1 w-48 z-30 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 text-sm">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewDoc(doc);
+                              setActiveMenuDocId(null);
+                            }}
+                            className="flex min-h-11 w-full items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <Eye className="w-4 h-4 text-slate-400" />
+                            <span>{t.dashboard.previewDoc}</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -599,6 +750,7 @@ export function DashboardView({
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 </article>
               );
@@ -607,12 +759,87 @@ export function DashboardView({
         )}
       </div>
 
+      {/* Document Preview Modal */}
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${t.dashboard.previewTitle}: ${previewDoc.name}`}
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">
+                  {previewDoc.name}
+                </h2>
+                <p className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                  {previewDoc.pages.length}{' '}
+                  {previewDoc.pages.length === 1 ? t.common.page : t.common.pages} · {formatBytes(previewDoc.sizeBytes)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                aria-label={t.dashboard.closePreview}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="cj-scroll flex-1 space-y-4 overflow-y-auto bg-slate-100 dark:bg-slate-950 p-4">
+              {previewDoc.pages.map((page, index) => (
+                <figure
+                  key={page.id}
+                  className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                >
+                  <img
+                    src={page.originalDataUrl}
+                    alt={`${previewDoc.name} — ${t.common.page} ${index + 1}`}
+                    loading="lazy"
+                    className="mx-auto block max-h-[68dvh] w-auto max-w-full object-contain"
+                  />
+                  <figcaption className="border-t border-slate-200 dark:border-slate-800 px-3 py-1.5 text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                    {t.common.page} {index + 1}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const id = previewDoc.id;
+                  setPreviewDoc(null);
+                  onOpenDocument(id);
+                }}
+                className="min-h-11 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                {t.nav.editor}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="min-h-11 rounded-lg border border-slate-200 dark:border-slate-700 px-4 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                {t.common.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Rename Document Modal */}
       {renamingDocId && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
+          aria-label={t.dashboard.renameDoc}
           onClick={() => setRenamingDocId(null)}
         >
           <form
@@ -626,6 +853,7 @@ export function DashboardView({
             <input
               autoFocus
               type="text"
+              aria-label={t.dashboard.renameDoc}
               value={renameDocVal}
               onChange={(e) => setRenameDocVal(e.target.value)}
               className="mt-4 min-h-11 w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -655,6 +883,7 @@ export function DashboardView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
+          aria-label={t.dashboard.moveToFolder}
           onClick={() => setMovingDocId(null)}
         >
           <div
@@ -714,6 +943,24 @@ export function DashboardView({
         onConfirm={() => {
           if (confirmDeleteDoc) onDeleteDocument(confirmDeleteDoc.id);
           setConfirmDeleteDoc(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmBatchDelete && selectedVisibleIds.length > 0}
+        title={t.dashboard.deleteSelected}
+        message={formatTranslation(t.dashboard.deleteSelectedConfirm, {
+          count: selectedVisibleIds.length,
+        })}
+        confirmLabel={t.common.delete}
+        cancelLabel={t.common.cancel}
+        destructive
+        onCancel={() => setConfirmBatchDelete(false)}
+        onConfirm={() => {
+          const ids = selectedVisibleIds;
+          setConfirmBatchDelete(false);
+          exitSelectionMode();
+          if (ids.length > 0) onDeleteDocuments(ids);
         }}
       />
 
