@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation } from '../i18n/translations';
 import {
   DEFAULT_PDF_SETTINGS,
   type PdfCompression,
@@ -21,6 +22,10 @@ import {
   type SavedSignature,
 } from '../types/scanner';
 import { triggerDownload } from '../utils/canvasEngine';
+import {
+  MAX_IMAGE_FILE_BYTES,
+  validateScanImageFiles,
+} from '../utils/uploadValidation';
 import {
   compressPdfFile,
   convertImageFilesToPdf,
@@ -431,7 +436,35 @@ export function PdfToolsView({
                 className="hidden"
                 onChange={(e) => {
                   const files = Array.from(e.target.files || []);
-                  setImgFiles((p) => [...p, ...files]);
+                  const validation = validateScanImageFiles(files, imgFiles);
+                  if (validation.unsupported.length > 0) {
+                    onNotify(
+                      'error',
+                      formatTranslation(t.common.unsupportedImagesSkipped, {
+                        count: validation.unsupported.length,
+                      }),
+                    );
+                  }
+                  if (validation.tooLarge.length > 0) {
+                    onNotify(
+                      'warning',
+                      formatTranslation(t.common.tooLargeImagesSkipped, {
+                        count: validation.tooLarge.length,
+                        max: MAX_IMAGE_FILE_BYTES / (1024 * 1024),
+                      }),
+                    );
+                  }
+                  if (validation.duplicates.length > 0) {
+                    onNotify(
+                      'info',
+                      formatTranslation(t.common.duplicateImagesSkipped, {
+                        count: validation.duplicates.length,
+                      }),
+                    );
+                  }
+                  if (validation.accepted.length > 0) {
+                    setImgFiles((p) => [...p, ...validation.accepted]);
+                  }
                   e.target.value = '';
                 }}
               />

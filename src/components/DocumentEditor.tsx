@@ -65,7 +65,6 @@ import {
   moveQuadEdge,
   translateQuad,
 } from '../utils/geometry';
-import { downloadDocumentAsPdf } from '../utils/pdfEngine';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PdfExportModal } from './PdfExportModal';
 import { SaveImageModal } from './SaveImageModal';
@@ -825,6 +824,7 @@ export function DocumentEditor({
   const handleExportPdf = async (settings: PdfExportSettings) => {
     setExportingPdf(true);
     try {
+      const { downloadDocumentAsPdf } = await import('../utils/pdfEngine');
       const pagesToExport =
         settings.selectedOnly && selectedIds.size > 0
           ? doc.pages.filter((p) => selectedIds.has(p.id))

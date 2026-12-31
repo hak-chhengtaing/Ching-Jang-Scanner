@@ -8,13 +8,18 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { TranslationDict } from '../i18n/translations';
+import { formatTranslation, type TranslationDict } from '../i18n/translations';
 import { DEFAULT_EDIT_STATE, type AppLanguage, type ScannedPage } from '../types/scanner';
 import {
   detectDocumentEdges,
   generateId,
   processUploadedImageFile,
 } from '../utils/canvasEngine';
+import {
+  MAX_IMAGE_FILE_BYTES,
+  type FileIdentity,
+  validateScanImageFiles,
+} from '../utils/uploadValidation';
 import { CameraScanner } from './scanner/CameraScanner';
 
 interface ScannerViewProps {
@@ -40,59 +45,121 @@ export function ScannerView({
   const [queue, setQueue] = useState<ScannedPage[]>([]);
   const [autoDetectOnAdd, setAutoDetectOnAdd] = useState(true);
   const [processing, setProcessing] = useState(false);
+  const [processingProgress, setProcessingProgress] = useState<{ current: number; total: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Tracks which uploaded file produced each queued page so re-selecting the
+  // same file can be detected and skipped as a duplicate.
+  const uploadIdentitiesRef = useRef<Map<string, FileIdentity>>(new Map());
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
+  const reportSkippedUploads = useCallback(
+    (result: ReturnType<typeof validateScanImageFiles>) => {
+      if (result.unsupported.length > 0) {
+        onNotify(
+          'error',
+          formatTranslation(t.common.unsupportedImagesSkipped, { count: result.unsupported.length }),
+        );
+      }
+      if (result.tooLarge.length > 0) {
+        onNotify(
+          'warning',
+          formatTranslation(t.common.tooLargeImagesSkipped, {
+            count: result.tooLarge.length,
+            max: MAX_IMAGE_FILE_BYTES / (1024 * 1024),
+          }),
+        );
+      }
+      const emptyCount = result.rejected.filter((r) => r.reason === 'empty').length;
+      if (emptyCount > 0) {
+        onNotify(
+          'warning',
+          formatTranslation(t.common.emptyImagesSkipped, { count: emptyCount }),
+        );
+      }
+      if (result.duplicates.length > 0) {
+        onNotify(
+          'info',
+          formatTranslation(t.common.duplicateImagesSkipped, { count: result.duplicates.length }),
+        );
+      }
+    },
+    [
+      onNotify,
+      t.common.duplicateImagesSkipped,
+      t.common.emptyImagesSkipped,
+      t.common.tooLargeImagesSkipped,
+      t.common.unsupportedImagesSkipped,
+    ],
+  );
+
   const handleFilesSelected = useCallback(
     async (files: File[]) => {
-      const valid = files.filter(
-        (f) =>
-          ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'].includes(f.type) ||
-          /\.(jpe?g|png|webp)$/i.test(f.name),
-      );
+      const existing = Array.from(uploadIdentitiesRef.current.values());
+      const validation = validateScanImageFiles(files, existing);
+      reportSkippedUploads(validation);
+      const valid = validation.accepted;
       if (valid.length === 0) {
-        onNotify('error', t.dashboard.invalidFile);
+        if (validation.rejected.length === 0) {
+          onNotify('error', t.dashboard.invalidFile);
+        }
         return;
       }
 
       setProcessing(true);
+      setProcessingProgress({ current: 0, total: valid.length });
       try {
         const created: ScannedPage[] = [];
         let detectedCount = 0;
         let multipleCount = 0;
-        for (const file of valid) {
-          const processed = await processUploadedImageFile(file);
-          let quad = DEFAULT_EDIT_STATE.cropQuad;
-          if (autoDetectOnAdd) {
-            const det = await detectDocumentEdges(processed.originalDataUrl);
-            if (det.detected) {
-              quad = det.quad;
-              detectedCount++;
+        let failedCount = 0;
+        for (let index = 0; index < valid.length; index += 1) {
+          const file = valid[index];
+          setProcessingProgress({ current: index + 1, total: valid.length });
+          try {
+            const processed = await processUploadedImageFile(file);
+            let quad = DEFAULT_EDIT_STATE.cropQuad;
+            if (autoDetectOnAdd) {
+              const det = await detectDocumentEdges(processed.originalDataUrl);
+              if (det.detected) {
+                quad = det.quad;
+                detectedCount++;
+              }
+              if (det.status === 'multiple') multipleCount++;
             }
-            if (det.status === 'multiple') multipleCount++;
+            const id = generateId('page');
+            uploadIdentitiesRef.current.set(id, { name: file.name, size: file.size });
+            created.push({
+              id,
+              originalDataUrl: processed.originalDataUrl,
+              thumbnailDataUrl: processed.thumbnailDataUrl,
+              width: processed.width,
+              height: processed.height,
+              edits: {
+                ...DEFAULT_EDIT_STATE,
+                adjustments: { ...DEFAULT_EDIT_STATE.adjustments },
+                cropQuad: quad.map((p) => ({ ...p })) as typeof quad,
+                cropApplied: false,
+                annotations: [],
+              },
+              sourceMime: file.type || undefined,
+              sourceBytes: file.size,
+              createdAt: Date.now(),
+            });
+          } catch {
+            failedCount += 1;
           }
-          created.push({
-            id: generateId('page'),
-            originalDataUrl: processed.originalDataUrl,
-            thumbnailDataUrl: processed.thumbnailDataUrl,
-            width: processed.width,
-            height: processed.height,
-            edits: {
-              ...DEFAULT_EDIT_STATE,
-              adjustments: { ...DEFAULT_EDIT_STATE.adjustments },
-              cropQuad: quad.map((p) => ({ ...p })) as typeof quad,
-              cropApplied: false,
-              annotations: [],
-            },
-            createdAt: Date.now(),
-          });
         }
-        setQueue((prev) => [...prev, ...created]);
-        if (autoDetectOnAdd) {
+        if (created.length > 0) {
+          setQueue((prev) => [...prev, ...created]);
+        }
+        if (failedCount > 0) {
+          onNotify('error', t.common.error);
+        }
+        if (autoDetectOnAdd && created.length > 0) {
           if (multipleCount > 0) {
             onNotify('warning', t.editor.crop.multipleDetected);
           } else if (detectedCount > 0) {
@@ -105,11 +172,13 @@ export function ScannerView({
         onNotify('error', t.common.error);
       } finally {
         setProcessing(false);
+        setProcessingProgress(null);
       }
     },
     [
       autoDetectOnAdd,
       onNotify,
+      reportSkippedUploads,
       t.common.error,
       t.dashboard.invalidFile,
       t.editor.crop.autoDetectFallback,
@@ -117,6 +186,17 @@ export function ScannerView({
       t.editor.crop.multipleDetected,
     ],
   );
+
+  const replaceQueue = useCallback((updater: (prev: ScannedPage[]) => ScannedPage[]) => {
+    setQueue((prev) => {
+      const next = updater(prev);
+      const liveIds = new Set(next.map((page) => page.id));
+      for (const pageId of uploadIdentitiesRef.current.keys()) {
+        if (!liveIds.has(pageId)) uploadIdentitiesRef.current.delete(pageId);
+      }
+      return next;
+    });
+  }, []);
 
   const moveQueueItem = (index: number, delta: -1 | 1) => {
     setQueue((prev) => {
@@ -142,9 +222,9 @@ export function ScannerView({
         onChangeLanguage={onChangeLanguage}
         pages={queue}
         onAddPage={(page) => setQueue((prev) => [...prev, page])}
-        onReplacePages={(pages) => setQueue(pages)}
-        onRemovePage={(id) => setQueue((prev) => prev.filter((page) => page.id !== id))}
-        onClearPages={() => setQueue([])}
+        onReplacePages={(pages) => replaceQueue(() => pages)}
+        onRemovePage={(id) => replaceQueue((prev) => prev.filter((page) => page.id !== id))}
+        onClearPages={() => replaceQueue(() => [])}
         onFinish={(finalPages) => onFinishPages(finalPages)}
         onClose={onCancel}
         onPickUpload={(files) => void handlePickUploadFromCamera(files)}
@@ -262,6 +342,18 @@ export function ScannerView({
               <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400">
                 {t.scanner.dropImagesSubtitle}
               </p>
+              {processingProgress && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="mt-3 text-sm font-medium tabular-nums text-blue-700 dark:text-blue-300"
+                >
+                  {formatTranslation(t.common.processingFileProgress, {
+                    current: processingProgress.current,
+                    total: processingProgress.total,
+                  })}
+                </p>
+              )}
               <button
                 type="button"
                 disabled={processing}
@@ -302,7 +394,7 @@ export function ScannerView({
               {queue.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setQueue([])}
+                  onClick={() => replaceQueue(() => [])}
                   className="min-h-11 shrink-0 rounded-lg px-2.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
                 >
                   {t.scanner.clearQueue}
@@ -356,7 +448,7 @@ export function ScannerView({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setQueue((q) => q.filter((p) => p.id !== page.id))}
+                        onClick={() => replaceQueue((q) => q.filter((p) => p.id !== page.id))}
                         aria-label={t.scanner.removeFromQueue}
                         className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30"
                       >

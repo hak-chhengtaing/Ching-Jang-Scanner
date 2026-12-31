@@ -1,12 +1,14 @@
 import Dexie, { type EntityTable } from 'dexie';
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_CLEAN_OPTIONS,
   DEFAULT_EDIT_STATE,
   FULL_QUAD,
   type AnnotationItem,
   type AppLanguage,
   type CropPreset,
   type CropQuad,
+  type DocumentCleanOptions,
   type DocumentFolder,
   type FilterPreset,
   type ImageAdjustments,
@@ -146,6 +148,19 @@ function normalizeAdjustments(raw: Record<string, unknown> | null): ImageAdjustm
   return result;
 }
 
+function normalizeCleanOptions(raw: unknown): DocumentCleanOptions | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  return {
+    denoise: rec.denoise === true,
+    reduceShadows: rec.reduceShadows === true,
+    whitenPaper: rec.whitenPaper === true,
+    textClarity: rec.textClarity === true,
+    preserveInk: rec.preserveInk !== false,
+    strength: Math.min(100, Math.max(0, finiteNumber(rec.strength, DEFAULT_CLEAN_OPTIONS.strength))),
+  };
+}
+
 function normalizeAnnotations(raw: unknown): AnnotationItem[] {
   if (!Array.isArray(raw)) return [];
   const items: AnnotationItem[] = [];
@@ -188,6 +203,8 @@ function normalizePage(raw: unknown, fallbackId: string): ScannedPage | null {
       : DEFAULT_EDIT_STATE.cropPreset,
     annotations: normalizeAnnotations(editsRec?.annotations),
   };
+  const clean = normalizeCleanOptions(editsRec?.clean);
+  if (clean) edits.clean = clean;
   const page: ScannedPage = {
     id: isNonEmptyString(rec.id) ? rec.id : fallbackId,
     originalDataUrl: rec.originalDataUrl,
@@ -198,10 +215,14 @@ function normalizePage(raw: unknown, fallbackId: string): ScannedPage | null {
     createdAt: finiteNumber(rec.createdAt, Date.now()),
   };
   if (typeof rec.ocrText === 'string') page.ocrText = rec.ocrText;
+  if (typeof rec.sourceMime === 'string') page.sourceMime = rec.sourceMime;
+  if (typeof rec.sourceBytes === 'number' && Number.isFinite(rec.sourceBytes) && rec.sourceBytes >= 0) {
+    page.sourceBytes = rec.sourceBytes;
+  }
   return page;
 }
 
-function normalizeDocument(raw: unknown): ScanDocument | null {
+export function normalizeStoredDocument(raw: unknown): ScanDocument | null {
   const rec = asRecord(raw);
   if (!rec || !isNonEmptyString(rec.id)) return null;
   const rawPages = Array.isArray(rec.pages) ? rec.pages : [];
@@ -273,7 +294,7 @@ export async function saveDocument(doc: ScanDocument): Promise<void> {
 export async function getAllDocuments(): Promise<ScanDocument[]> {
   const rows = await db.documents.orderBy('updatedAt').reverse().toArray();
   return rows
-    .map((row) => normalizeDocument(row))
+    .map((row) => normalizeStoredDocument(row))
     .filter((doc): doc is ScanDocument => doc !== null);
 }
 
@@ -408,7 +429,7 @@ export async function restoreBackupJson(jsonText: string): Promise<RestoreBackup
   const rawFolders = root.folders;
   const rawSigs = Array.isArray(root.signatures) ? root.signatures : [];
 
-  const documents = rawDocs.map(normalizeDocument).filter((d): d is ScanDocument => d !== null);
+  const documents = rawDocs.map(normalizeStoredDocument).filter((d): d is ScanDocument => d !== null);
   const folders = rawFolders.map(normalizeFolder).filter((f): f is DocumentFolder => f !== null);
   const signatures = rawSigs.map(normalizeSignature).filter((s): s is SavedSignature => s !== null);
   const skipped =
